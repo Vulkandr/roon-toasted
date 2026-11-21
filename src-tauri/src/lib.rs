@@ -909,6 +909,7 @@ pub fn run() {
             discover::wrapped_discover_request_remove,
             discover::wrapped_discover_request_keep,
             dive::wrapped_dive_chat,
+            dive::wrapped_dive_breakdown,
             dive::wrapped_dive_build,
             dive::wrapped_dive_status,
             dive::wrapped_dive_forget,

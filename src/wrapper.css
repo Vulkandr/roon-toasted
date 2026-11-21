@@ -7272,6 +7272,17 @@ body > .wrapped-toast {
   resize: vertical;
 }
 
+.dive-input[hidden] {
+  display: none;
+}
+
+/* While a talk runs, what was written can be read but not changed */
+.dive-input.locked {
+  opacity: 0.7;
+  resize: none;
+  cursor: default;
+}
+
 .dive-go {
   width: fit-content;
 }
@@ -7449,6 +7460,34 @@ body > .wrapped-toast {
 
 .dive-msg.from-listener .dive-msg-text {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+/* A Breakdown in the talk: the full width, read as paragraphs */
+.dive-chat-log.has-breakdown {
+  max-height: min(70vh, 760px);
+}
+
+.dive-msg.breakdown {
+  max-width: 100%;
+}
+
+.dive-msg-text.dive-breakdown {
+  white-space: normal;
+  user-select: text;
+}
+
+.dive-breakdown p {
+  margin: 0 0 10px;
+}
+
+.dive-breakdown p.short {
+  font-style: italic;
+  color: color-mix(in srgb, var(--text) 80%, transparent);
+}
+
+.dive-breakdown-copy {
+  display: block;
+  margin: 2px 0 0 auto;
 }
 
 .dive-typing {

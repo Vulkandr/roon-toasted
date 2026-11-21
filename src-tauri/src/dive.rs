@@ -443,8 +443,133 @@ pub async fn wrapped_dive_chat(app: AppHandle, picks: Vec<DivePick>, text: Strin
     if let Some(list) = made(&app, follows) {
         brief.push_str(&last_try(&list));
     }
-    let talk: Vec<(bool, String)> = history.into_iter().filter(|t| !t.text.trim().is_empty()).map(|t| (t.from == "listener", t.text)).collect();
+    // (a breakdown they read first isn't one of the questions asked: it goes
+    // with what tier 2 knows)
+    for t in history.iter().filter(|t| t.from == "breakdown" && !t.text.trim().is_empty()) {
+        brief.push_str(&format!(
+            "\nYOUR BREAKDOWN OF THEIR PICKS (they asked for it first and have read it; don't repeat it. Build on it: your first question should be about which of the things it names they want more of, or less of):\n{}\n",
+            t.text.trim()
+        ));
+    }
+    let talk: Vec<(bool, String)> = history.into_iter().filter(|t| t.from != "breakdown" && !t.text.trim().is_empty()).map(|t| (t.from == "listener", t.text)).collect();
     crate::judge::dive_chat(&llm, &brief, &source, &talk, mode.as_deref().unwrap_or("deeper")).await
+}
+
+/// A Breakdown: what the picks are about, in words, before anything is
+/// asked or made. `heard`: tier 3 listened to the picks for it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiveBreakdown {
+    pub text: String,
+    pub heard: bool,
+}
+
+/// Breakdown: tier 2 puts into words what one pick is about, or what
+/// several share beyond their genre, from what's written about them and,
+/// with tier 3, from what listening to them found. The page shows it as the
+/// talk's first message; "wrapped-dive-breakdown" events say what it's on.
+#[tauri::command]
+pub async fn wrapped_dive_breakdown(app: AppHandle, picks: Vec<DivePick>, text: String) -> Result<DiveBreakdown, String> {
+    let llm = llm_or_err(&app)?;
+    let client = app.state::<Library>().client().ok_or("Not connected to the Roon Core's library yet.")?;
+    let picks: Vec<DivePick> = picks.into_iter().take(PICKS_MAX).collect();
+    if picks.is_empty() {
+        return Err("Pick a song, an album or an artist to break down.".into());
+    }
+    let progress = {
+        let app = app.clone();
+        move |text: String| {
+            let _ = app.emit("wrapped-dive-breakdown", serde_json::json!({ "text": text }));
+        }
+    };
+    progress("Reading up on your picks...".into());
+    let brief = brief(&app, &client, &picks, &text).await;
+    let heard = if crate::sound::Sound::ready(&app) { heard_picks(&app, &client, &picks, &progress).await } else { None };
+    progress("Putting it into words...".into());
+    let _ollama = ollama_for(&app, &llm).await?;
+    let text = crate::judge::dive_breakdown(&llm, &brief, heard.as_deref(), picks.len()).await?;
+    Ok(DiveBreakdown { text, heard: heard.is_some() })
+}
+
+/// The pick as a breakdown names it.
+fn pick_label(p: &DivePick) -> String {
+    match p.kind.as_str() {
+        "artist" => format!("the artist {}", p.title),
+        "album" => format!("the album \"{}\" by {}", p.title, p.artist),
+        _ => format!("the song \"{}\" by {}", p.title, p.artist),
+    }
+}
+
+/// What tier 3 hears in the picks, for a breakdown: each pick's strongest
+/// styles (over its songs), how alike its own songs are when it has
+/// several, and how close the picks sound to each other. None when nothing
+/// could be heard.
+async fn heard_picks(app: &AppHandle, client: &LibraryClient, picks: &[DivePick], progress: &(impl Fn(String) + Sync)) -> Option<String> {
+    use crate::sound::{Print, Song, Sound};
+    let sound = app.state::<Sound>();
+    let lists = songs_of_picks(client, picks).await;
+    let all: Vec<Song> = lists.iter().flatten().cloned().collect();
+    if all.is_empty() {
+        return None;
+    }
+    let tick = |done: usize, total: usize| {
+        if total > 0 {
+            progress(format!("Listening to your picks... {done} of {total}"));
+        }
+    };
+    let prints = sound.prints(app, &all, &tick).await.ok()?;
+    let names = sound.names(app).unwrap_or_default();
+    let mut lines: Vec<String> = Vec::new();
+    let mut refs: Vec<(usize, Vec<f32>)> = Vec::new();
+    let mut at = 0;
+    for (i, (p, list)) in picks.iter().zip(&lists).enumerate() {
+        let heard: Vec<&Print> = prints[at..at + list.len()].iter().flatten().collect();
+        at += list.len();
+        if heard.is_empty() {
+            continue;
+        }
+        // (its styles: its songs' together)
+        let mut styles = vec![0f32; heard[0].styles.len()];
+        for h in &heard {
+            for (m, v) in styles.iter_mut().zip(&h.styles) {
+                *m += v / heard.len() as f32;
+            }
+        }
+        let together = Print { artist: Vec::new(), styles, from: String::new() };
+        let files = heard.iter().filter(|h| crate::sound::own_file(&h.from)).count();
+        let from = if files == heard.len() {
+            "the whole files"
+        } else if files == 0 {
+            "30-second previews"
+        } else {
+            "some whole files, some 30-second previews"
+        };
+        let mut line = format!("- {}: sounds most like {} ({} song{} heard, from {from})", pick_label(p), together.top_styles(&names, 5).join(", "), heard.len(), if heard.len() == 1 { "" } else { "s" });
+        if heard.len() > 1 {
+            let mut sum = 0f32;
+            let mut pairs = 0;
+            for a in 0..heard.len() {
+                for b in a + 1..heard.len() {
+                    sum += heard[a].closeness(heard[b]);
+                    pairs += 1;
+                }
+            }
+            line.push_str(&format!("; its own songs to each other: closeness {:.2}", sum / pairs as f32));
+        }
+        lines.push(line);
+        if let Some(v) = crate::sound::average(&heard) {
+            refs.push((i, v));
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    for a in 0..refs.len() {
+        for b in a + 1..refs.len() {
+            lines.push(format!("- {} and {}: closeness {:.2}", pick_label(&picks[refs[a].0]), pick_label(&picks[refs[b].0]), crate::sound::dot(&refs[a].1, &refs[b].1)));
+        }
+    }
+    Some(lines.join("\n"))
 }
 
 /// What Smart Radio asks for, in place of a talk.
@@ -601,16 +726,10 @@ impl Album {
     }
 }
 
-/// Tier 3 listens: the picks first (a song itself, an album's proper songs,
-/// an artist's five best-known), then every song on the chosen albums. Each
-/// song's closeness to the picks (to each pick's songs together, averaged
-/// over the picks) and its strongest styles, album by album, song by song.
-/// None when it couldn't listen.
-async fn listen(app: &AppHandle, client: &LibraryClient, picks: &[DivePick], albums: &[Album], artists: &[Artist], progress: &(impl Fn(String) + Sync)) -> Option<Vec<Vec<Option<SongSound>>>> {
-    use crate::sound::{Print, Song, Sound};
-    let started = std::time::Instant::now();
-    let sound = app.state::<Sound>();
-    progress("Listening to your picks...".into());
+/// The picks' songs, for tier 3 to hear: a song itself, an album's proper
+/// songs (the first 12), an artist's five best-known.
+async fn songs_of_picks(client: &LibraryClient, picks: &[DivePick]) -> Vec<Vec<crate::sound::Song>> {
+    use crate::sound::Song;
     let mut pick_songs: Vec<Vec<Song>> = Vec::new();
     for p in picks {
         let list: Vec<Song> = match p.kind.as_str() {
@@ -637,6 +756,20 @@ async fn listen(app: &AppHandle, client: &LibraryClient, picks: &[DivePick], alb
         };
         pick_songs.push(list);
     }
+    pick_songs
+}
+
+/// Tier 3 listens: the picks first (a song itself, an album's proper songs,
+/// an artist's five best-known), then every song on the chosen albums. Each
+/// song's closeness to the picks (to each pick's songs together, averaged
+/// over the picks) and its strongest styles, album by album, song by song.
+/// None when it couldn't listen.
+async fn listen(app: &AppHandle, client: &LibraryClient, picks: &[DivePick], albums: &[Album], artists: &[Artist], progress: &(impl Fn(String) + Sync)) -> Option<Vec<Vec<Option<SongSound>>>> {
+    use crate::sound::{Print, Song, Sound};
+    let started = std::time::Instant::now();
+    let sound = app.state::<Sound>();
+    progress("Listening to your picks...".into());
+    let pick_songs = songs_of_picks(client, picks).await;
     let mut all: Vec<Song> = pick_songs.iter().flatten().cloned().collect();
     let first = all.len();
     for album in albums {
@@ -738,7 +871,11 @@ async fn build(app: &AppHandle, picks: Vec<DivePick>, text: &str, plan: &DivePla
     let said: Vec<String> = history
         .iter()
         .filter(|t| !t.text.trim().is_empty())
-        .map(|t| format!("{}: {}", if t.from == "listener" { "Listener" } else { "You" }, clip(&t.text, 400)))
+        .map(|t| match t.from.as_str() {
+            "breakdown" => format!("Your breakdown of their picks, which they read first: {}", clip(&t.text, 1800)),
+            "listener" => format!("Listener: {}", clip(&t.text, 400)),
+            _ => format!("You: {}", clip(&t.text, 400)),
+        })
         .collect();
     if !said.is_empty() {
         brief.push_str(&format!("THE TALK:\n{}\n", said.join("\n")));

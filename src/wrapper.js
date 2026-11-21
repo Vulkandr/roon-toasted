@@ -698,6 +698,13 @@ const DEFAULT_LAYOUT = {
   // (the shape Vulk's presets were made in, 2026-10-23)
   aspect: 1.8921,
   keepShape: true, // off: the pieces spread over the whole window, whatever its shape
+  // A piece dropped against another (on a snap line) stays against it when
+  // either changes size: an output's longer name pushes its neighbor along.
+  // The piece keeps what it was dropped on as `snap`: { x, y }, each
+  // { to: piece, mine, theirs } with "s" (left / top), "e" (right / bottom)
+  // or "c" (center), and `gap` once the arrow keys moved it (how far from
+  // there, of the stage's width or height); gone once it's dragged off the line.
+  stick: true,
   barStyle: true, // the player bar uses these styles too (not the places)
   background: "art", // or "plain", or "custom" (customBg)
   // Background: Custom: a solid color, or a gradient between two; with kind
@@ -1976,17 +1983,74 @@ function layoutStage() {
     el.style.left = `${fromFraction(p.x, W, el.offsetWidth)}px`;
     el.style.top = `${fromFraction(p.y, H, el.offsetHeight)}px`;
   }
-  // Pieces anchored beside another (the Quality light by the controls)
-  for (const id of PIECE_IDS) {
-    const to = layout.pieces[id].anchor;
-    if (!to || !layout.pieces[to]?.visible) continue;
-    const el = pieces[id];
-    const by = pieces[to];
-    const gap = Math.round(layout.pieces[id].size * H * 0.4);
-    el.style.left = `${clamp(by.offsetLeft + by.offsetWidth + gap, 0, Math.max(0, W - el.offsetWidth))}px`;
-    el.style.top = `${clamp(by.offsetTop + Math.round((by.offsetHeight - el.offsetHeight) / 2), 0, Math.max(0, H - el.offsetHeight))}px`;
+  // Pieces placed by another: anchored beside it (the Quality light by the
+  // controls), or dropped against it in the editor (snap, with Stick
+  // together on). Gone over until nothing moves, so a piece follows one
+  // that itself follows another.
+  const stick = layout.stick !== false;
+  for (let pass = 0; pass < PIECE_IDS.length; pass++) {
+    let moved = false;
+    for (const id of PIECE_IDS) {
+      const p = layout.pieces[id];
+      const el = pieces[id];
+      let left = null;
+      let top = null;
+      const to = p.anchor;
+      if (to && layout.pieces[to]?.visible) {
+        const by = pieces[to];
+        const gap = Math.round(p.size * H * 0.4);
+        left = by.offsetLeft + by.offsetWidth + gap;
+        top = by.offsetTop + Math.round((by.offsetHeight - el.offsetHeight) / 2);
+      } else if (stick && p.snap && p.visible) {
+        left = snappedAt(p.snap.x, el.offsetWidth, "offsetLeft", "offsetWidth", W);
+        top = snappedAt(p.snap.y, el.offsetHeight, "offsetTop", "offsetHeight", H);
+      }
+      if (left != null) {
+        left = Math.round(clamp(left, 0, Math.max(0, W - el.offsetWidth)));
+        if (Math.abs(left - el.offsetLeft) >= 1) {
+          el.style.left = `${left}px`;
+          moved = true;
+        }
+      }
+      if (top != null) {
+        top = Math.round(clamp(top, 0, Math.max(0, H - el.offsetHeight)));
+        if (Math.abs(top - el.offsetTop) >= 1) {
+          el.style.top = `${top}px`;
+          moved = true;
+        }
+      }
+    }
+    if (!moved) break;
   }
   fitWaves();
+}
+
+// Where a snapped piece's left (or top) goes for its `snap` on one axis:
+// its own edge or center on the other piece's; null when it isn't snapped
+// there or the other piece is hidden (then its own place counts). `gap`
+// (of the stage's width or height, `span`) is how far the arrow keys have
+// moved it from there.
+function snappedAt(rel, extent, startKey, sizeKey, span) {
+  if (!rel || !layout.pieces[rel.to]?.visible) return null;
+  const by = pieces[rel.to];
+  const part = (which, size) => (which === "s" ? 0 : which === "e" ? size : size / 2);
+  return by[startKey] + part(rel.theirs, by[sizeKey]) - part(rel.mine, extent) + (rel.gap || 0) * span;
+}
+
+// A piece was dropped on another's line: if that one was (through others
+// or not) following this piece on that axis, it lets go, so two never
+// chase each other
+function snapWithoutLoop(id, axis) {
+  let at = layout.pieces[id].snap?.[axis]?.to;
+  for (let i = 0; at && i < PIECE_IDS.length; i++) {
+    const next = layout.pieces[at].snap?.[axis]?.to;
+    if (next === id) {
+      delete layout.pieces[at].snap[axis];
+      if (!layout.pieces[at].snap.x && !layout.pieces[at].snap.y) delete layout.pieces[at].snap;
+      return;
+    }
+    at = next;
+  }
 }
 
 // ----- Styles on the controls -----
@@ -2416,6 +2480,7 @@ function normalizeLayout(saved) {
   out.invertPrimary = normalizeHex(saved.invertPrimary);
   out.invertAccent = normalizeHex(saved.invertAccent);
   if (typeof saved.keepShape === "boolean") out.keepShape = saved.keepShape;
+  if (typeof saved.stick === "boolean") out.stick = saved.stick;
   if (saved.background === "art" || saved.background === "custom") out.background = saved.background;
   if (typeof saved.tint === "boolean") out.tint = saved.tint;
   const bg = saved.customBg;
@@ -2455,6 +2520,19 @@ function normalizeLayout(saved) {
       delete seekBar.waveLook;
     }
     for (const id of ["seek", "volume"]) out.pieces[id].bar = barStyleOf(out.pieces[id]);
+    // (what a piece is snapped to: only what makes sense is kept)
+    for (const id of PIECE_IDS) {
+      const snap = {};
+      for (const axis of ["x", "y"]) {
+        const rel = out.pieces[id].snap?.[axis];
+        if (rel && rel.to !== id && PIECE_IDS.includes(rel.to) && ["s", "e", "c"].includes(rel.mine) && ["s", "e", "c"].includes(rel.theirs)) {
+          snap[axis] = { to: rel.to, mine: rel.mine, theirs: rel.theirs };
+          if (Number.isFinite(rel.gap) && rel.gap) snap[axis].gap = clamp(rel.gap, -1, 1);
+        }
+      }
+      if (snap.x || snap.y) out.pieces[id].snap = snap;
+      else delete out.pieces[id].snap;
+    }
   }
   return out;
 }
@@ -2952,6 +3030,7 @@ const invertGroup = $("#editor-invert");
 // around it); off, it spreads over the whole window. Turned on, it takes
 // the window's shape now unless it has one already.
 const keepShapeChip = $("#editor-keepshape");
+const stickChip = $("#editor-stick");
 const tintChip = $("#editor-tint");
 // The toolbar's groups drop to a line of their own in a narrow window, and
 // the line before a group goes when it starts a line
@@ -2968,6 +3047,10 @@ for (const row of new Set([...stageEditor.querySelectorAll(".editor-split")].map
 keepShapeChip.addEventListener("click", () => {
   layout.keepShape = layout.keepShape === false;
   if (layout.keepShape && !layout.aspect) lockShape();
+  changed();
+});
+stickChip.addEventListener("click", () => {
+  layout.stick = layout.stick === false;
   changed();
 });
 const editorLabels = $("#editor-labels");
@@ -3049,6 +3132,7 @@ function refreshEditor() {
   const invertNow = !layout.invertToggles ? "off" : layout.invertCustom ? "custom" : "on";
   for (const chip of invertGroup.querySelectorAll(".chip")) chip.classList.toggle("on", chip.dataset.invert === invertNow);
   keepShapeChip.classList.toggle("on", layout.keepShape !== false);
+  stickChip.classList.toggle("on", layout.stick !== false);
   const withLabels = selected && PIECES[selected].bar ? layout.pieces[selected] : null;
   editorLabels.hidden = !withLabels;
   if (withLabels) {
@@ -3773,8 +3857,19 @@ function dragTo(cx, cy) {
     const h = el.offsetHeight;
     let x = s.px + dx;
     let y = s.py + dy;
-    ({ x, y } = snapTo(x, y, w, h, W, H, drag.id));
-    if (dx || dy) p.anchor = null; // moved by hand: its own place from now on
+    const snapped = snapTo(x, y, w, h, W, H, drag.id);
+    ({ x, y } = snapped);
+    if (dx || dy) {
+      p.anchor = null; // moved by hand: its own place from now on
+      // (and what it's dropped against, to stay against it: see `stick`)
+      delete p.snap;
+      if (snapped.relX || snapped.relY) {
+        p.snap = {};
+        if (snapped.relX) p.snap.x = snapped.relX;
+        if (snapped.relY) p.snap.y = snapped.relY;
+        for (const axis of ["x", "y"]) snapWithoutLoop(drag.id, axis);
+      }
+    }
     p.x = toFraction(clamp(x, 0, Math.max(0, W - w)), W, w);
     p.y = toFraction(clamp(y, 0, Math.max(0, H - h)), H, h);
     layoutStage();
@@ -3864,18 +3959,21 @@ function snapTo(x, y, w, h, W, H, id) {
     const el = pieces[other];
     const l = el.offsetLeft;
     const t = el.offsetTop;
-    xs.push({ at: l, of: "edge" }, { at: l + el.offsetWidth, of: "edge" }, { at: l + el.offsetWidth / 2, of: "center" });
-    ys.push({ at: t, of: "edge" }, { at: t + el.offsetHeight, of: "edge" }, { at: t + el.offsetHeight / 2, of: "center" });
+    // (id and part: whose line it is, and which of its lines)
+    xs.push({ at: l, of: "edge", id: other, part: "s" }, { at: l + el.offsetWidth, of: "edge", id: other, part: "e" }, { at: l + el.offsetWidth / 2, of: "center", id: other, part: "c" });
+    ys.push({ at: t, of: "edge", id: other, part: "s" }, { at: t + el.offsetHeight, of: "edge", id: other, part: "e" }, { at: t + el.offsetHeight / 2, of: "center", id: other, part: "c" });
   }
   const snapAxis = (pos, extent, lines) => {
     let best = null;
     for (const line of lines) {
       // Our edges to their lines, our center to their centers
-      const candidates = [line.at, line.at - extent];
-      if (line.of === "center") candidates.push(line.at - extent / 2);
-      for (const to of candidates) {
+      const candidates = [{ to: line.at, mine: "s" }, { to: line.at - extent, mine: "e" }];
+      if (line.of === "center") candidates.push({ to: line.at - extent / 2, mine: "c" });
+      for (const { to, mine } of candidates) {
         const distance = Math.abs(pos - to);
-        if (distance <= SNAP && (!best || distance < best.distance)) best = { to, line: line.at, distance };
+        if (distance <= SNAP && (!best || distance < best.distance)) {
+          best = { to, line: line.at, distance, rel: line.id ? { to: line.id, mine, theirs: line.part } : null };
+        }
       }
     }
     return best;
@@ -3884,7 +3982,7 @@ function snapTo(x, y, w, h, W, H, id) {
   const sy = snapAxis(y, h, ys);
   showGuide(guideV, sx ? sx.line : null, "left");
   showGuide(guideH, sy ? sy.line : null, "top");
-  return { x: sx ? sx.to : x, y: sy ? sy.to : y };
+  return { x: sx ? sx.to : x, y: sy ? sy.to : y, relX: sx?.rel ?? null, relY: sy?.rel ?? null };
 }
 
 function showGuide(guide, at, side) {
@@ -3921,9 +4019,24 @@ document.addEventListener("keydown", (event) => {
   const dx = { ArrowLeft: -step, ArrowRight: step }[event.key] ?? 0;
   const dy = { ArrowUp: -step, ArrowDown: step }[event.key] ?? 0;
   p.anchor = null;
+  // A snapped piece stays snapped (with Stick together on): the arrows
+  // change how far it sits from the piece it's snapped to, as `gap`
+  if (layout.stick === false) delete p.snap;
+  const held = (axis) => {
+    const rel = p.snap?.[axis];
+    return rel && layout.pieces[rel.to]?.visible ? rel : null;
+  };
+  const relX = dx ? held("x") : null;
+  const relY = dy ? held("y") : null;
+  const from = { x: el.offsetLeft, y: el.offsetTop };
+  if (relX) relX.gap = (relX.gap || 0) + dx / W;
+  if (relY) relY.gap = (relY.gap || 0) + dy / H;
   p.x = toFraction(clamp(el.offsetLeft + dx, 0, Math.max(0, W - el.offsetWidth)), W, el.offsetWidth);
   p.y = toFraction(clamp(el.offsetTop + dy, 0, Math.max(0, H - el.offsetHeight)), H, el.offsetHeight);
   layoutStage();
+  // (against the window's edge it can't go further: the distance stays)
+  if (relX && el.offsetLeft === from.x) relX.gap -= dx / W;
+  if (relY && el.offsetTop === from.y) relY.gap -= dy / H;
   scheduleSave();
 });
 
@@ -7468,6 +7581,7 @@ function diveFromSwitch() {
 // answered too; once it's settled, the talk goes away and it's made
 let diveSlot = null; // where the talk shows, under the words
 let diveGo = null; // the two buttons (hidden while talking)
+let diveWords = null; // the words' box (while talking: gone when empty, locked otherwise)
 function diveAsk() {
   const box = document.createElement("section");
   box.className = "dive-ask";
@@ -7485,6 +7599,14 @@ function diveAsk() {
   const deeper = document.createElement("button");
   deeper.className = "wrapped-button dive-deeper";
   deeper.innerHTML = `${diveIcon()}<span>Deeper Dive</span>`;
+  // Breakdown (Settings can turn it off): what the picks are about, in
+  // words, before anything is asked
+  const breakdown = wrappedSettings?.diveBreakdown !== false ? document.createElement("button") : null;
+  if (breakdown) {
+    breakdown.className = "wrapped-button dive-deeper dive-breakdown";
+    breakdown.innerHTML = `${BREAKDOWN_ICON}<span>Breakdown</span>`;
+    breakdown.addEventListener("click", () => diveBreak());
+  }
   // (nothing written but something picked: Smart Radio, songs as close to
   // the picks as can be; once there are words: Make the playlist from them)
   const smart = () => !diveText.trim() && diveSeeds.length > 0;
@@ -7499,6 +7621,14 @@ function diveAsk() {
     go.disabled = deeper.disabled = none;
     go.title = none ? "Pick something, or say what the playlist should be" : now === "smart" ? "Songs that sound as close to your picks as can be, nothing asked" : "Made straight from what you wrote, nothing asked";
     deeper.title = none ? go.title : "A few questions first (up to four, only what it needs), then it's made";
+    if (breakdown) {
+      breakdown.disabled = !diveSeeds.length;
+      breakdown.title = diveSeeds.length
+        ? diveSeeds.length > 1
+          ? "What your picks share beyond their genre, put into words first. Then it asks what you want from it."
+          : "What your pick is about and what sets it apart, put into words first. Then it asks what you want from it."
+        : "Pick a song, an album or an artist to break down";
+    }
   };
   input.addEventListener("input", () => {
     diveText = input.value;
@@ -7513,7 +7643,7 @@ function diveAsk() {
   deeper.addEventListener("click", () => start("deeper"));
   // (the other button keeps one width, Smart Radio or Make the playlist,
   // so nothing moves as you type)
-  buttons.append(deeper, go);
+  buttons.append(...(breakdown ? [breakdown] : []), go, deeper);
   const foot = document.createElement("div");
   foot.className = "dive-ask-foot";
   foot.append(diveFromSwitch(), buttons);
@@ -7521,6 +7651,7 @@ function diveAsk() {
   slot.className = "dive-chat-slot";
   diveSlot = slot;
   diveGo = buttons;
+  diveWords = input;
   box.append(input, foot, slot);
   diveChatRedraw();
   return box;
@@ -7602,6 +7733,13 @@ const DIVE_SOURCES = { library: "from your library", new: "new to you", both: "y
 
 function diveChatRedraw() {
   if (diveGo) diveGo.hidden = !!diveChat;
+  // (once a talk has started, what was written stands until Start over or
+  // the playlist is made; with nothing written the box isn't shown at all)
+  if (diveWords) {
+    diveWords.hidden = !!diveChat && !diveText.trim();
+    diveWords.readOnly = !!diveChat;
+    diveWords.classList.toggle("locked", !!diveChat);
+  }
   if (!diveSlot?.isConnected && diveSlot?.parentNode == null) return;
   diveSlot.replaceChildren(...(diveChat ? [diveChatPanel()] : []));
 }
@@ -7631,14 +7769,100 @@ async function diveTalk() {
   diveToFront();
 }
 
+// Breakdown: before anything is asked, tier 2 says what the pick is about
+// (or what several share beyond their genre), from what's written about
+// them and, with tier 3, from listening to them (dive.rs). It's the talk's
+// first message; the talk's first question then builds on it.
+const BREAKDOWN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10"/><path d="M4 12h7"/><path d="M4 18h5"/><circle cx="16.5" cy="14.5" r="3.5"/><path d="m19 17 2.5 2.5"/></svg>';
+async function diveBreak() {
+  let chat = diveChat;
+  if (!chat?.breaking) chat = diveChat = { turns: [], plan: null, waiting: false, error: "", draft: "", mode: "deeper", breaking: true };
+  chat.waiting = true;
+  chat.error = "";
+  chat.progress = "";
+  diveChatRedraw();
+  const unlisten = await listen("wrapped-dive-breakdown", (event) => {
+    if (diveChat !== chat) return;
+    chat.progress = event.payload.text || "";
+    diveChatRedraw();
+  });
+  try {
+    const made = await invoke("wrapped_dive_breakdown", { picks: divePicksPayload(), text: diveText });
+    if (diveChat !== chat) return;
+    chat.breaking = false;
+    chat.progress = "";
+    chat.turns.push({ from: "breakdown", text: made.text });
+    chat.turns.push({
+      from: "note",
+      text: made.heard
+        ? "Written from what's written about your picks and from what tier 3 heard in them."
+        : "Written from what's written about your picks: nothing was listened to. With tier 3 set up (Settings), your picks are heard first.",
+    });
+  } catch (err) {
+    if (diveChat !== chat) return;
+    chat.waiting = false;
+    chat.progress = "";
+    chat.error = String(err);
+    diveChatRedraw();
+    diveToFront();
+    return;
+  } finally {
+    unlisten();
+  }
+  // (and its question: what you want from it)
+  diveTalk();
+}
+
+// A Breakdown in the talk: its paragraphs, each point's claim in bold (the
+// words between ** and **), "In short" set apart, and Copy under it
+function diveBreakdownRow(text) {
+  const row = document.createElement("div");
+  row.className = "dive-msg from-dive breakdown";
+  row.insertAdjacentHTML("beforeend", diveIcon());
+  const bubble = document.createElement("div");
+  bubble.className = "dive-msg-text dive-breakdown";
+  for (const part of String(text).split(/\n\s*\n/)) {
+    const words = part.trim();
+    if (!words) continue;
+    const p = document.createElement("p");
+    if (/^in short:/i.test(words.replace(/\*/g, ""))) p.className = "short";
+    words.split(/\*\*(.+?)\*\*/s).forEach((piece, i) => {
+      if (!piece) return;
+      if (i % 2) {
+        const strong = document.createElement("strong");
+        strong.textContent = piece;
+        p.append(strong);
+      } else p.append(piece);
+    });
+    bubble.append(p);
+  }
+  const copy = document.createElement("button");
+  copy.className = "dive-chat-over dive-breakdown-copy";
+  copy.textContent = "Copy";
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(String(text).replace(/\*\*/g, ""));
+      wrappedToast("Breakdown copied.");
+    } catch {
+      wrappedToast("Couldn't copy it.");
+    }
+  });
+  bubble.append(copy);
+  row.append(bubble);
+  return row;
+}
+
 function diveChatPanel() {
   const chat = diveChat;
   const panel = document.createElement("section");
   panel.className = "dive-chat";
   const log = document.createElement("div");
   log.className = "dive-chat-log";
+  const broken = chat.turns.some((t) => t.from === "breakdown");
+  if (broken) log.classList.add("has-breakdown");
   const message = (from, text, asking = false) => {
     if (from === "note") return log.append(wrappedNote(text, "wrapped-note small dive-note"));
+    if (from === "breakdown") return log.append(diveBreakdownRow(text));
     const row = document.createElement("div");
     row.className = `dive-msg from-${from}${asking ? " asking" : ""}`;
     if (from === "dive") row.insertAdjacentHTML("beforeend", diveIcon());
@@ -7652,6 +7876,7 @@ function diveChatPanel() {
   // (its question waiting for an answer flashes until you start on one)
   chat.turns.forEach((t, i) => message(t.from, t.text, chat.asking && !chat.waiting && i === chat.turns.length - 1 && t.from === "dive"));
   if (chat.waiting) message("dive", null);
+  if (chat.waiting && chat.progress) log.append(wrappedNote(chat.progress, "wrapped-note small dive-note"));
   panel.append(log);
   if (chat.error) panel.append(wrappedNote(chat.error, "wrapped-note error small"));
   if (chat.plan) {
@@ -7707,6 +7932,8 @@ function diveChatPanel() {
   const sendNow = () => {
     const text = input.value.trim();
     if (chat.waiting) return;
+    // (a Breakdown that didn't come: Try again asks for it again)
+    if (chat.breaking) return diveBreak();
     if (text) chat.turns.push({ from: "listener", text });
     else if (!chat.error) return input.focus();
     chat.draft = "";
@@ -7740,7 +7967,8 @@ function diveChatPanel() {
   actions.append(make, over);
   panel.append(row, actions);
   requestAnimationFrame(() => {
-    log.scrollTop = log.scrollHeight;
+    // (a Breakdown is read from its top, until you've answered)
+    log.scrollTop = broken && !chat.turns.some((t) => t.from === "listener") ? 0 : log.scrollHeight;
     if (!chat.waiting && panel.isConnected) input.focus({ preventScroll: true });
   });
   return panel;
@@ -12562,6 +12790,30 @@ WRAPPED_PAGES.settings = async function () {
     });
     diveRow.append(labeled("Model for Deep Dive", diveInput), saveDive);
     diveSection.append(diveRow);
+    // Breakdown, Deep Dive's third button: off takes it away
+    const breakRow = document.createElement("div");
+    breakRow.className = "wrapped-setting-row settings-live";
+    const breakLabel = document.createElement("span");
+    breakLabel.textContent = "Breakdown";
+    const breakPills = document.createElement("div");
+    breakPills.className = "wrapped-tabs small";
+    for (const [value, label] of [
+      [false, "Off"],
+      [true, "On"],
+    ]) {
+      const pill = document.createElement("button");
+      pill.className = `wrapped-tab${(wrappedSettings.diveBreakdown !== false) === value ? " selected" : ""}`;
+      pill.textContent = label;
+      pill.addEventListener("click", async () => {
+        if ((wrappedSettings.diveBreakdown !== false) === value) return;
+        await save({ diveBreakdown: value });
+        for (const other of breakPills.children) other.classList.toggle("selected", other === pill);
+      });
+      breakPills.append(pill);
+    }
+    breakRow.append(breakLabel, breakPills);
+    hoverTip(breakRow, "Deep Dive's Breakdown button: before anything is asked, it puts into words what your pick is about, or what several picks share beyond their genre. With tier 3 it listens to them first.");
+    diveSection.append(breakRow);
     llmBox.append(diveSection);
     llmBox.append(readingSection);
     llmCard.append(...setupFold("llm", onPc && !ollamaState ? null : llmReady, llmBox));

@@ -596,6 +596,63 @@ pub async fn suggest_for_requests(llm: &Llm, requests: &[String], favorites: &[S
 
 // ----- Deep Dive: a playlist made to order -----
 
+/// Breakdown's side: what the picks are about, in words.
+const DIVE_BREAKDOWN: &str = "You explain music to one listener, the way a friend who knows a lot about music would. They picked a song, an album or an artist, or several (described below), and want it broken down before a playlist is made from it. With one pick: say what it is about as music, what makes it sound the way it does and what sets it apart from others of its kind. With several picks: say what they share beyond their genre, the things a listener can hear but finds hard to name; if they also differ in a way that matters, make that the last point. Go through what applies, each as its own point: the feeling it goes for, the guitars or lead instruments, the melodies and harmony, how it is built (repetition, build-ups, length), the production and the space it sits in, the vocals, the drums and pace. Leave out a point you have nothing real to say about. Four to seven points. You can't hear audio: you know these artists and records from what has been written about them, and below is what's written here. When WHAT LISTENING FOUND is given, a model did listen to the picks: use its styles and closeness as evidence for what you say (name a style it heard when that explains something, and say when the picks sound closer or further apart than their genres suggest), but never quote its numbers. Only state facts about a band or a record (who plays what, how it was made) that you are sure of; when you aren't sure, describe the sound instead. If you don't know a pick beyond what's written below, say so in one sentence and keep to what's there. If they wrote what they're after (WHAT THEY ASKED FOR), lean the breakdown towards it. Talk plainly, for a listener who may not know music terms: everyday words (ringing or chugging, sung or growled, raw or polished, vast or close), and when a term helps (a pedal point, a tremolo-picked lead), say in a few words what it is. Never use dashes as punctuation. Each point has a claim (one short sentence that says it, like \"The guitars ring out instead of chugging.\") and a text (two or three sentences that back the claim up, without repeating it). Then short: all of it in one sentence they could repeat to someone else. No markup anywhere. Don't ask them anything and don't offer anything: the page asks what they want next. Answer with JSON only, no prose around it: {\"points\": [{\"claim\": \"...\", \"text\": \"...\"}], \"short\": \"...\"}";
+
+fn dive_breakdown_shape() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "points": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": { "claim": { "type": "string" }, "text": { "type": "string" } },
+                    "required": ["claim", "text"],
+                },
+            },
+            "short": { "type": "string" },
+        },
+        "required": ["points", "short"],
+    })
+}
+
+/// A Breakdown of the picks (`brief`: the picks and what's written about
+/// them; `heard`: what tier 3 found listening to them, when it did): prose,
+/// each point a paragraph opening with its claim between ** and **, then
+/// "In short: ...".
+pub async fn dive_breakdown(llm: &Llm, brief: &str, heard: Option<&str>, picks: usize) -> Result<String, String> {
+    let mut user = brief.to_string();
+    if let Some(heard) = heard {
+        user.push_str(&format!(
+            "\nWHAT LISTENING FOUND (a model on their PC listened to the picks: it knows 400 styles, and how close two sounds are, where closeness 1 = alike and about 0.3 = nothing alike):\n{heard}\n"
+        ));
+    }
+    user.push_str(if picks > 1 { "\nBreak down what these picks share.\n" } else { "\nBreak down this pick.\n" });
+    let text = complete(llm, DIVE_BREAKDOWN, &user, Some(&dive_breakdown_shape())).await?;
+    let v = json_in(&text)?;
+    // (the stars are the page's mark for a claim: none of the model's own)
+    let field = |p: &serde_json::Value, k: &str| p[k].as_str().unwrap_or("").replace('*', "").split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut parts: Vec<String> = Vec::new();
+    for point in v["points"].as_array().map(|list| list.as_slice()).unwrap_or_default() {
+        let (claim, text) = (field(point, "claim"), field(point, "text"));
+        match (claim.is_empty(), text.is_empty()) {
+            (false, false) => parts.push(format!("**{claim}** {text}")),
+            (false, true) => parts.push(format!("**{claim}**")),
+            (true, false) => parts.push(text),
+            _ => {}
+        }
+    }
+    if parts.is_empty() {
+        return Err(format!("no breakdown in the answer: {}", clip(&text, 200)));
+    }
+    let short = field(&v, "short");
+    if !short.is_empty() {
+        parts.push(format!("In short: {short}"));
+    }
+    Ok(parts.join("\n\n"))
+}
+
 /// Tier 2's side of the talk before a Deep Dive: what it says, whether it
 /// knows enough to start, and what's settled so far.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

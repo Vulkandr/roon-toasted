@@ -250,6 +250,9 @@ pub struct WrappedSettings {
     /// more per playlist, so a bigger model pays off there. Empty: the
     /// model above.
     pub dive_model: String,
+    /// Deep Dive's Breakdown button (what your picks are about, in words,
+    /// before the talk); on by default.
+    pub dive_breakdown: bool,
     /// How big Wrapped's pages are (the top bar, side menu and player stay
     /// Roon's size): a percent ("90", "100", "110", "125", "150") or "auto",
     /// scaled with the window's width.
@@ -327,6 +330,7 @@ impl Default for WrappedSettings {
             discogs_token: String::new(),
             ollama_manual: false,
             dive_model: String::new(),
+            dive_breakdown: true,
             page_size: "100".into(),
             side_menu: "roon".into(),
             live_albums: false,

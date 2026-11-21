@@ -1,5 +1,23 @@
 [
   {
+    "version": "1.8.0",
+    "date": "",
+    "sections": [
+      {
+        "title": "What's new",
+        "items": [
+          ["Deep Dive: Breakdown", "A third button on Deep Dive. Pick a song, an album or an artist and it puts into words what it's about and what sets it apart. Pick several and it says what they share beyond their genre, the things you can hear but find hard to name. With tier 3 set up it listens to your picks first. After that it asks what you want from it, and the playlist is made as usual. Needs tier 2. Turn the button off in Wrapped's Settings, under Deep Dive's model."]
+        ]
+      },
+      {
+        "title": "Changes",
+        "items": [
+          ["Now Playing editor: snapped pieces stick together", "A piece you drop against another one (where a snap line shows) now stays against it. When an output's name gets longer or shorter, the piece next to it moves along instead of the two running into each other. The arrow keys move a snapped piece away from or closer to the other one, and it keeps that distance. Pieces placed before this update need to be dropped in place once more. Turn it off with Stick together in the editor's toolbar."]
+        ]
+      }
+    ]
+  },
+  {
     "version": "1.7.1",
     "date": "2026-11-19",
     "sections": [
