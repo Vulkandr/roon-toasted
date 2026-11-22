@@ -725,6 +725,15 @@ button:disabled {
   text-decoration: none;
 }
 
+/* The album art links to the playing album too (wrapper.js, paintArtLink) */
+.art-links .piece-art .piece-content {
+  cursor: pointer;
+}
+
+.stage-editing .art-links .piece-art .piece-content {
+  cursor: inherit;
+}
+
 .piece .transport {
   gap: 0.75em;
 }
@@ -2496,6 +2505,36 @@ html.invert-colors {
   border-left: 1px solid var(--border);
 }
 
+/* Its left edge: dragged, the panel gets wider or narrower (wrapper.js keeps
+   the width); a line shows there while it's held or under the pointer. All
+   of it inside the panel: outside, the window is cut away for Roon. */
+.queue-grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.queue-grip::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.queue-grip:hover::after,
+.queue-panel.resizing .queue-grip::after {
+  opacity: 0.8;
+}
+
 .queue-panel[hidden] {
   display: none;
 }
@@ -4030,7 +4069,32 @@ html.invert-colors {
 .wrapped-corner {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
   margin: -6px 0 4px;
+}
+
+/* A playlist's page: whose it is, beside Play */
+.wrapped-playlist-whose {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* (the Playlists page's search box and tag filter: at the row's left end, the button stays right) */
+.wrapped-playlists-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-right: auto;
+}
+
+.wrapped-corner .wrapped-filter {
+  margin: 0;
 }
 
 .wrapped-ban-rows {
@@ -7408,6 +7472,127 @@ body > .wrapped-toast {
   color: var(--muted);
 }
 
+.wrapped-setting-row[hidden] {
+  display: none;
+}
+
+/* A made Deep Dive's song: its words, then a thumb up, a thumb down and
+   Swap at the right */
+.dive-song-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.dive-song-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.dive-song-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding-top: 1px;
+}
+
+.dive-thumb {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+
+.dive-thumb svg {
+  width: 15px;
+  height: 15px;
+}
+
+.dive-thumb:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.dive-thumb.up.on {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.dive-thumb.down.on {
+  color: #e0685f;
+  background: color-mix(in srgb, #e0685f 18%, transparent);
+}
+
+.dive-made-songs li.miss .dive-made-song {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent);
+}
+
+.dive-swap {
+  height: 22px;
+  margin-left: 4px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dive-swap:hover:not(:disabled) {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--text) 45%, transparent);
+}
+
+.dive-swap:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* What the talk settled, shown before the playlist is made */
+.dive-settled {
+  margin: 10px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.dive-settled-title {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.dive-settled-text {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  min-height: 7.5em;
+  max-width: none;
+  padding: 8px 10px;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.dive-settled .wrapped-note {
+  margin: 6px 0 0;
+}
+
 /* Deep Dive's talk before building: tier 2's questions and your answers,
    a line of what's settled, the box to answer in, Make it now */
 .dive-chat {
@@ -7478,6 +7663,51 @@ body > .wrapped-toast {
 
 .dive-breakdown p {
   margin: 0 0 10px;
+}
+
+/* A point and the star that marks it as mattering most */
+.dive-point {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  gap: 8px;
+  align-items: start;
+  padding: 4px 8px 0 4px;
+  margin: 0 -8px 2px -4px;
+  border-radius: 8px;
+}
+
+.dive-point.marked {
+  background: color-mix(in srgb, var(--accent, #4caf50) 18%, transparent);
+}
+
+.dive-mark {
+  width: 22px;
+  height: 22px;
+  padding: 3px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.45;
+  cursor: pointer;
+}
+
+.dive-mark:hover {
+  opacity: 0.9;
+}
+
+.dive-mark svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.dive-point.marked .dive-mark {
+  opacity: 1;
+}
+
+.dive-point.marked .dive-mark svg {
+  fill: currentColor;
 }
 
 .dive-breakdown p.short {
@@ -9499,6 +9729,26 @@ body.pin-moving * {
 
 .pin-drag.drop-after {
   box-shadow: 0 2px 0 var(--accent);
+}
+
+/* (cards side by side, the Tags page's pinned ones: the line is at the side) */
+.wrapped-cards > .pin-drag.drop-before {
+  box-shadow: -3px 0 0 var(--accent);
+}
+
+.wrapped-cards > .pin-drag.drop-after {
+  box-shadow: 3px 0 0 var(--accent);
+}
+
+/* A tag's pin, in its card's corner: there while it is pinned, on hover otherwise */
+.wrapped-card-ban.wrapped-card-pin.on {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.wrapped-card-ban.wrapped-card-pin:hover {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 
 /* A Playlists section's heading, with the arrows that move the section up or down */

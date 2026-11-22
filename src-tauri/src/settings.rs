@@ -153,6 +153,10 @@ pub struct AppSettings {
     /// Now Playing's links (the song's album and artist) open Wrapped's
     /// pages instead of Roon's. Off: Roon's own pages.
     pub player_links_wrapped: bool,
+    /// A click on Now Playing's album art opens the playing album, as the
+    /// album's name there does (and to where `player_links_wrapped` says).
+    /// On unless switched off.
+    pub art_opens_album: bool,
     /// Look for new releases on GitHub (update.rs); nothing installs without a click.
     pub check_for_updates: bool,
     /// A Roon Core address the user typed in (Settings > Roon Core > Manual),
@@ -256,6 +260,7 @@ impl Default for AppSettings {
             library_add_mode: roon_library::AddMode::Track,
             ban_button: false,
             player_links_wrapped: false,
+            art_opens_album: true,
             check_for_updates: true,
             manual_core_host: None,
             manual_core_port: DEFAULT_CORE_PORT,

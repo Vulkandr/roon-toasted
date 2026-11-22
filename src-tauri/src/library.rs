@@ -1235,7 +1235,26 @@ pub async fn library_playlist_from_playing(app: AppHandle, zone_id: String) -> R
 #[tauri::command]
 pub fn library_playlists(library: State<'_, Library>) -> Result<Vec<PlaylistCard>, String> {
     let client = library.client().ok_or_else(|| not_ready(&library))?;
-    client.playlists().map_err(describe)
+    let list = client.playlists().map_err(describe)?;
+    // (dev builds, when it changes: whether the Core says who made each
+    // playlist and which tags it has, which the Playlists page's filters go by)
+    if cfg!(debug_assertions) && !list.is_empty() {
+        static SAID: Mutex<String> = Mutex::new(String::new());
+        let makers: std::collections::HashSet<&str> = list.iter().filter_map(|p| p.profile_id.as_deref()).collect();
+        let now = format!(
+            "[playlists] {} from the Core: {} say who made them ({} profiles), {} carry tags",
+            list.len(),
+            list.iter().filter(|p| p.profile_id.is_some()).count(),
+            makers.len(),
+            list.iter().filter(|p| !p.tags.is_empty()).count()
+        );
+        let mut said = SAID.lock().unwrap();
+        if *said != now {
+            println!("{now}");
+            *said = now;
+        }
+    }
+    Ok(list)
 }
 
 /// A new Roon playlist of the given tracks (handles), named `name`.
@@ -1273,6 +1292,15 @@ pub async fn library_delete_playlist(app: AppHandle, handle: String) -> Result<(
     client.delete_playlist(&handle).await.map_err(describe)
 }
 
+/// What the zone's playing was just started from: this playlist (queue.rs
+/// keeps it, for the player's "Playing from").
+fn note_playing_from(app: &AppHandle, client: &LibraryClient, zone_id: &str, handle: &str) {
+    if let Some(card) = client.playlist_card(handle) {
+        let from = crate::queue::PlayingFrom { kind: "playlist".into(), name: card.name, playlist_id: card.playlist_id, at: crate::wrapped::now_ms() };
+        crate::queue::set_from(app, zone_id, Some(from));
+    }
+}
+
 /// Plays a playlist (by handle) on the zone from its start.
 #[tauri::command]
 pub async fn library_play_playlist(app: AppHandle, zone_id: String, handle: String, clear: Option<bool>) -> Result<(), String> {
@@ -1284,6 +1312,7 @@ pub async fn library_play_playlist(app: AppHandle, zone_id: String, handle: Stri
         let _ = client.queue_clear(&zone_id).await;
     }
     client.play_playlist(&zone_id, &handle).await.map_err(describe)?;
+    note_playing_from(&app, &client, &zone_id, &handle);
     // Where this queue begins, for the queue panel's played part
     if clear.unwrap_or(false) {
         tokio::time::sleep(std::time::Duration::from_millis(600)).await;
@@ -1310,7 +1339,9 @@ pub async fn library_playlist_tracks(app: AppHandle, handle: String) -> Result<V
 pub async fn library_play_playlist_from(app: AppHandle, zone_id: String, handle: String, item: Option<String>) -> Result<(), String> {
     let library = app.state::<Library>();
     let client = library.client().ok_or_else(|| not_ready(&library))?;
-    client.play_playlist_from(&zone_id, &handle, item.as_deref()).await.map_err(describe)
+    client.play_playlist_from(&zone_id, &handle, item.as_deref()).await.map_err(describe)?;
+    note_playing_from(&app, &client, &zone_id, &handle);
+    Ok(())
 }
 
 /// Takes songs out of a playlist; the songs left, read again.
@@ -1335,7 +1366,21 @@ pub async fn library_playlist_remove(app: AppHandle, handle: String, items: Vec<
 pub async fn library_tags(app: AppHandle) -> Result<Vec<roon_library::TagCard>, String> {
     let library = app.state::<Library>();
     let client = library.client().ok_or_else(|| not_ready(&library))?;
-    client.tags().await.map_err(describe)
+    let tags = client.tags().await.map_err(describe)?;
+    // (dev builds: whether the tags come with their durable ids, which pins are kept by)
+    if cfg!(debug_assertions) {
+        let sorts: Vec<String> = tags.iter().take(8).map(|t| format!("{} ({} / {})", t.name, t.kind.as_deref().unwrap_or("-"), t.subtype.as_deref().unwrap_or("-"))).collect();
+        println!("[tags] {} tags, {} with an id: {}", tags.len(), tags.iter().filter(|t| t.tag_id.is_some()).count(), sorts.join(", "));
+    }
+    Ok(tags)
+}
+
+/// A few pictures for a tag's tile (Roon's own sample covers for it), as image keys.
+#[tauri::command]
+pub async fn library_tag_images(app: AppHandle, handle: String) -> Result<Vec<String>, String> {
+    let library = app.state::<Library>();
+    let client = library.client().ok_or_else(|| not_ready(&library))?;
+    client.tag_images(&handle, 4).await.map_err(describe)
 }
 
 /// What a tag holds.
@@ -1427,6 +1472,8 @@ pub async fn library_play_artist_mix(app: AppHandle, zone_id: String, artists: V
     if let Some(item) = played.queue_start {
         crate::queue::set_start(&app, &zone_id, item);
     }
+    // (a queue of its own: whatever playlist was playing before is over)
+    crate::queue::set_from(&app, &zone_id, None);
     Ok(played)
 }
 

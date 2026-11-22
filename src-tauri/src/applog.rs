@@ -24,10 +24,17 @@
 //! - A crash (a Rust panic, which in a release build ends the app on the
 //!   spot) is logged with its message and code location, and a snapshot of
 //!   that moment is saved as `crash-<time>.dmp` (last 3 kept) before the
-//!   app closes (`install_crash_handler`).
+//!   app closes (`install_crash_handler`). So is a crash by Windows' hand
+//!   (`native_crash`); for heap corruption the line also says what the
+//!   heap's check found and what lies at the block (`heap_failure`), and a
+//!   crash snapshot holds the memory the threads' stacks point to as well,
+//!   which is where the damaged block's neighbours usually are. Without a
+//!   debugger a snapshot is read with `readdump.py` (the Test folder's
+//!   `crash-tools`).
 //! - `TOASTED_TEST_FREEZE=<seconds>` in the environment holds the main
 //!   thread that long at startup, to try the watchdog out;
-//!   `TOASTED_TEST_CRASH=1` crashes it at startup, to try the crash handler.
+//!   `TOASTED_TEST_CRASH=1` crashes it at startup, to try the crash handler
+//!   (`=heap`: by freeing a block twice, so Windows' heap check stops it).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -239,6 +246,8 @@ unsafe extern "system" fn native_crash(info: *mut windows::Win32::System::Diagno
             _ => "running",
         };
         format!(", {what} {:#x}", record.ExceptionInformation[1])
+    } else if code == 0xC000_0374 && record.NumberParameters >= 1 {
+        heap_failure(record.ExceptionInformation[0])
     } else {
         String::new()
     };
@@ -254,11 +263,107 @@ unsafe extern "system" fn native_crash(info: *mut windows::Win32::System::Diagno
     CONTINUE_SEARCH
 }
 
-/// Crashes the app at startup if `TOASTED_TEST_CRASH` is set.
-pub fn test_crash() {
-    if std::env::var_os("TOASTED_TEST_CRASH").is_some() {
-        step("test crash (TOASTED_TEST_CRASH)", || panic!("a test crash (TOASTED_TEST_CRASH is set)"));
+/// `len` bytes of this process's memory at `address`, or None where there
+/// is none to read (asked of Windows, so a wild address can't crash the
+/// crash handler).
+#[cfg(windows)]
+fn peek(address: usize, len: usize) -> Option<Vec<u8>> {
+    use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    let mut bytes = vec![0u8; len];
+    let mut read = 0usize;
+    // SAFETY: a buffer of `len` bytes of our own; Windows checks the address.
+    unsafe { ReadProcessMemory(GetCurrentProcess(), address as *const _, bytes.as_mut_ptr() as *mut _, len, Some(&mut read)) }.ok()?;
+    (read == len).then_some(bytes)
+}
+
+/// What Windows' heap check found, for the crash line: heap corruption's
+/// exception points to the heap's own record of the failure (64-bit
+/// Windows 10 and 11: the kind at 8, the heap at 16, the block at 24, three
+/// more values after it). The kind says how the damage was noticed, and the
+/// words at the block and at where they point show what was written there:
+/// the crash of 2026-11-21 (kind 13) was a freed block whose first word was
+/// still counted up and down as a counter (tao's event loop runner, see
+/// vendor/tao/VENDORED.md).
+#[cfg(windows)]
+fn heap_failure(record: usize) -> String {
+    let hex = |bytes: &[u8]| bytes.chunks(8).map(|w| w.iter().rev().map(|b| format!("{b:02x}")).collect::<String>()).collect::<Vec<_>>().join(" ");
+    let word = |bytes: &[u8], at: usize| usize::from_le_bytes(bytes[at..at + 8].try_into().unwrap_or([0; 8]));
+    if cfg!(not(target_pointer_width = "64")) {
+        return String::new();
     }
+    let Some(info) = peek(record, 0x38) else {
+        return String::new();
+    };
+    let kind = u32::from_le_bytes(info[8..12].try_into().unwrap_or([0; 4]));
+    let block = word(&info, 0x18);
+    let what = match kind {
+        3 | 4 => "a block's header was overwritten",
+        6 => "written past a block's end",
+        7 => "written before a block's start",
+        8 => "a block freed twice, or used after it was freed",
+        10 => "a block used after it was freed",
+        12 | 13 => "the list of free blocks is damaged: a freed block was written to",
+        _ => "see the heap's failure kinds",
+    };
+    let mut out = format!(
+        "; the heap's check: kind {kind} ({what}), heap {:#x}, block {block:#x}, values {:#x} {:#x} {:#x}",
+        word(&info, 0x10),
+        word(&info, 0x20),
+        word(&info, 0x28),
+        word(&info, 0x30)
+    );
+    // (the block's header and first words, then what its first two words
+    // point to: for a free block those are its neighbours in the free list)
+    match peek(block.wrapping_sub(16), 48) {
+        Some(at) => {
+            out.push_str(&format!("; from 16 bytes before the block: {}", hex(&at)));
+            for link in [word(&at, 16), word(&at, 24)] {
+                if let Some(there) = peek(link, 32).filter(|_| link > 0x10000) {
+                    out.push_str(&format!("; at {link:#x}: {}", hex(&there)));
+                }
+            }
+        }
+        None => out.push_str("; the block can't be read"),
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn heap_failure(_record: usize) -> String {
+    String::new()
+}
+
+/// Crashes the app at startup if `TOASTED_TEST_CRASH` is set (`heap`: by
+/// Windows' heap check, the way real heap corruption ends the app).
+pub fn test_crash() {
+    match std::env::var("TOASTED_TEST_CRASH").ok().as_deref() {
+        None => {}
+        Some("heap") => step("test crash (TOASTED_TEST_CRASH=heap)", heap_crash),
+        Some(_) => step("test crash (TOASTED_TEST_CRASH)", || panic!("a test crash (TOASTED_TEST_CRASH is set)")),
+    }
+}
+
+/// Frees a block of Windows' heap twice. The heap's check notices at the
+/// second and stops the app (heap corruption), through `native_crash`.
+#[cfg(windows)]
+fn heap_crash() {
+    use windows::Win32::System::Memory::{GetProcessHeap, HeapAlloc, HeapFree, HEAP_FLAGS};
+    // SAFETY: not safe, and meant not to be: a test of the crash handler,
+    // run only when asked for, and the app ends here either way.
+    unsafe {
+        if let Ok(heap) = GetProcessHeap() {
+            let block = HeapAlloc(heap, HEAP_FLAGS(0), 4096);
+            let _ = HeapFree(heap, HEAP_FLAGS(0), Some(block));
+            let _ = HeapFree(heap, HEAP_FLAGS(0), Some(block));
+        }
+    }
+    panic!("a test crash (TOASTED_TEST_CRASH=heap): the heap's check didn't notice the block freed twice");
+}
+
+#[cfg(not(windows))]
+fn heap_crash() {
+    panic!("a test crash (TOASTED_TEST_CRASH=heap is Windows only)");
 }
 
 /// The current file becomes the old one; a new one starts.
@@ -535,7 +640,9 @@ pub fn dump_mode() -> Option<i32> {
     let at = args.iter().position(|a| a == "--hang-dump")?;
     let pid = args.get(at + 1)?.parse::<u32>().ok()?;
     let path = PathBuf::from(args.get(at + 2)?);
-    Some(match write_dump(pid, &path) {
+    // (a crash's snapshot holds more than a hang's, see `write_dump`)
+    let crash = path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("crash-"));
+    Some(match write_dump(pid, &path, crash) {
         Ok(()) => 0,
         Err(e) => {
             std::eprintln!("snapshot failed: {e}");
@@ -561,18 +668,24 @@ fn prune_dumps(dir: &Path, kind: &str) {
     }
 }
 
-/// Writes process `pid`'s minidump to `path`.
+/// Writes process `pid`'s minidump to `path`. `deep` (a crash): with the
+/// memory the threads' stacks point to as well. A hang is read from the
+/// stacks alone; memory written where it shouldn't be (heap corruption)
+/// needs the blocks around the damage, and those are usually what the
+/// crashing code was holding. A few MB more.
 #[cfg(windows)]
-fn write_dump(pid: u32, path: &Path) -> Result<(), String> {
+fn write_dump(pid: u32, path: &Path, deep: bool) -> Result<(), String> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows::Win32::System::Diagnostics::Debug::{MiniDumpWithThreadInfo, MiniDumpWithUnloadedModules, MiniDumpWriteDump, MINIDUMP_TYPE};
+    use windows::Win32::System::Diagnostics::Debug::{
+        MiniDumpWithIndirectlyReferencedMemory, MiniDumpWithThreadInfo, MiniDumpWithUnloadedModules, MiniDumpWriteDump, MINIDUMP_TYPE,
+    };
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ};
     // SAFETY: opening a process by id; the handle is closed below.
     let process = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid) }.map_err(|e| e.to_string())?;
     let result = File::create(path).map_err(|e| e.to_string()).and_then(|file| {
         // Every thread's stack and registers, the loaded modules, thread times
-        let kind = MINIDUMP_TYPE(MiniDumpWithThreadInfo.0 | MiniDumpWithUnloadedModules.0);
+        let kind = MINIDUMP_TYPE(MiniDumpWithThreadInfo.0 | MiniDumpWithUnloadedModules.0 | if deep { MiniDumpWithIndirectlyReferencedMemory.0 } else { 0 });
         // SAFETY: a valid process handle, its id, and an open file's handle.
         unsafe { MiniDumpWriteDump(process, pid, HANDLE(file.as_raw_handle()), kind, None, None, None) }.map_err(|e| e.to_string())
     });
@@ -585,6 +698,6 @@ fn write_dump(pid: u32, path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn write_dump(_pid: u32, _path: &Path) -> Result<(), String> {
+fn write_dump(_pid: u32, _path: &Path, _deep: bool) -> Result<(), String> {
     Err("snapshots are Windows only".into())
 }

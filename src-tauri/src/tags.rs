@@ -229,7 +229,7 @@ impl Tags {
     }
 
     /// Waits for the lookup gate (one outside request a second).
-    async fn turn(&self) {
+    pub(crate) async fn turn(&self) {
         let mut gate = self.gate.lock().await;
         if let Some(last) = *gate {
             let since = last.elapsed();
@@ -327,7 +327,7 @@ impl Tags {
     }
 }
 
-fn client() -> Result<reqwest::Client, String> {
+pub(crate) fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .timeout(Duration::from_secs(12))

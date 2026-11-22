@@ -37,6 +37,7 @@ mod discover;
 mod dive;
 mod judge;
 mod keyhook;
+mod leads;
 mod ollama;
 mod sources;
 mod hotkeys;
@@ -56,6 +57,7 @@ mod roonnav;
 mod settings;
 mod skin;
 mod sound;
+mod soundmap;
 mod home;
 mod scrobbles;
 mod shuffle;
@@ -606,6 +608,7 @@ pub fn run() {
         .manage(wrapped::LibraryCopy::default())
         .manage(tags::Tags::default())
         .manage(sound::Sound::default())
+        .manage(soundmap::SoundMap::default())
         .manage(pictures::Pictures::default())
         .manage(update::Updates::default())
         .plugin(tauri_plugin_opener::init())
@@ -821,6 +824,7 @@ pub fn run() {
             queue::roon_queue,
             queue::roon_play_from_here,
             queue::roon_queue_start,
+            queue::roon_playing_from,
             toast::toast_present,
             toast::toast_hide,
             toast::toast_test,
@@ -896,6 +900,7 @@ pub fn run() {
             library::library_playlist_remove,
             library::library_tags,
             library::library_tag_contents,
+            library::library_tag_images,
             library::library_listen_later,
             library::library_listen_later_remove,
             discover::wrapper_build,
@@ -913,6 +918,10 @@ pub fn run() {
             dive::wrapped_dive_build,
             dive::wrapped_dive_status,
             dive::wrapped_dive_forget,
+            dive::wrapped_dive_rate,
+            dive::wrapped_dive_swap,
+            soundmap::soundmap_status,
+            soundmap::soundmap_scan,
             sound::sound_status,
             sound::sound_download,
             sound::sound_cancel,

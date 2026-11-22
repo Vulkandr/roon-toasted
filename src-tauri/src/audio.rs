@@ -399,11 +399,7 @@ fn fmod_one(x: f64) -> f64 {
 /// edges evenly spaced on it, each band a triangle over the spectrum's bins
 /// (scaled so its area is 1). Each band as (its first bin, its weights).
 pub fn mel_bank() -> Vec<(usize, Vec<f32>)> {
-    let log_step = 6.4f64.ln() / 27.0;
-    let hz_to_mel = |f: f64| if f < 1000.0 { f * 3.0 / 200.0 } else { 15.0 + (f / 1000.0).ln() / log_step };
-    let mel_to_hz = |m: f64| if m < 15.0 { m * 200.0 / 3.0 } else { 1000.0 * ((m - 15.0) * log_step).exp() };
-    let top = hz_to_mel(RATE as f64 / 2.0);
-    let edges: Vec<f64> = (0..BANDS + 2).map(|i| mel_to_hz(top * i as f64 / (BANDS + 1) as f64)).collect();
+    let edges = mel_edges();
     let bin_hz = RATE as f64 / FRAME as f64;
     (0..BANDS)
         .map(|b| {
@@ -426,6 +422,16 @@ pub fn mel_bank() -> Vec<(usize, Vec<f32>)> {
             (first.unwrap_or(0), weights)
         })
         .collect()
+}
+
+/// The bands' 98 edges in Hz, evenly spaced on Slaney's mel scale from 0 to
+/// 8 kHz: band `b` runs from edge `b` to edge `b + 2`, its peak at `b + 1`.
+fn mel_edges() -> Vec<f64> {
+    let log_step = 6.4f64.ln() / 27.0;
+    let hz_to_mel = |f: f64| if f < 1000.0 { f * 3.0 / 200.0 } else { 15.0 + (f / 1000.0).ln() / log_step };
+    let mel_to_hz = |m: f64| if m < 15.0 { m * 200.0 / 3.0 } else { 1000.0 * ((m - 15.0) * log_step).exp() };
+    let top = hz_to_mel(RATE as f64 / 2.0);
+    (0..BANDS + 2).map(|i| mel_to_hz(top * i as f64 / (BANDS + 1) as f64)).collect()
 }
 
 /// What the models read, as Essentia's TensorflowInputMusiCNN makes it,
@@ -531,9 +537,173 @@ pub fn patches(frames: &[f32], every: usize) -> (Vec<f32>, usize) {
     (out, picked.len())
 }
 
+/// What can be measured in a song without a model, from the same patches
+/// the models read (each about 2 s of its mel bands). Rough, and best read
+/// one song against another: they answer words like faster, bassier,
+/// brighter or more dynamic, which nothing written about a song settles.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Measures {
+    /// How much happens: notes struck per second (a slow doom song around
+    /// 2, blast beats 10 and up).
+    pub pace: f32,
+    /// How much of its sound sits below about 150 Hz (0 to 1).
+    pub bass: f32,
+    /// Where its sound sits on average, in Hz, up to 8 kHz (higher:
+    /// brighter, harsher).
+    pub bright: f32,
+    /// How much it swells and drops: the spread of its loudness from one
+    /// moment to the next, in dB.
+    pub swing: f32,
+}
+
+/// The bands that count as bass: the first four, peaking at 31 to 124 Hz.
+const BASS_BANDS: usize = 4;
+/// A note is struck where the bands rise from one frame to the next by
+/// half as much again as they do on average over the two seconds around it
+/// (and by more than that average plus its spread): steady noise, however
+/// loud, has none. Rises smaller than this (in the bands' log10 units,
+/// averaged over them) are silence's.
+const STRUCK: f32 = 0.02;
+/// Two notes are at least this many frames apart (48 ms).
+const STRUCK_APART: usize = 3;
+
+/// The measures of a song made ready to hear (None: too short).
+pub fn measures(p: &Patches) -> Option<Measures> {
+    if p.count == 0 {
+        return None;
+    }
+    let edges = mel_edges();
+    // (a band's triangle has area 1: times its width, the band's energy)
+    let width: Vec<f32> = (0..BANDS).map(|b| (edges[b + 2] - edges[b]) as f32).collect();
+    let centre: Vec<f32> = (0..BANDS).map(|b| edges[b + 1] as f32).collect();
+    let (mut total, mut bass, mut weighted) = (0f64, 0f64, 0f64);
+    let mut loud: Vec<f32> = Vec::with_capacity(p.count * PATCH);
+    let mut struck = 0usize;
+    let mut frames_heard = 0usize;
+    for patch in p.data.chunks_exact(PATCH * BANDS) {
+        // How much the bands rise from each frame to the next
+        let mut rise: Vec<f32> = Vec::with_capacity(PATCH);
+        let mut before: Option<&[f32]> = None;
+        for frame in patch.chunks_exact(BANDS) {
+            let mut energy = 0f32;
+            for (b, x) in frame.iter().enumerate() {
+                let e = (10f32.powf(*x) - 1.0).max(0.0) / 10_000.0 * width[b];
+                energy += e;
+                if b < BASS_BANDS {
+                    bass += e as f64;
+                }
+                weighted += (e * centre[b]) as f64;
+            }
+            total += energy as f64;
+            if energy > 1e-9 {
+                loud.push(10.0 * energy.log10());
+            }
+            if let Some(prev) = before {
+                rise.push(frame.iter().zip(prev).map(|(x, y)| (x - y).max(0.0)).sum::<f32>() / BANDS as f32);
+            }
+            before = Some(frame);
+        }
+        frames_heard += rise.len();
+        let n = rise.len().max(1) as f32;
+        let mean = rise.iter().sum::<f32>() / n;
+        let spread = (rise.iter().map(|r| (r - mean) * (r - mean)).sum::<f32>() / n).sqrt();
+        let needed = (mean + spread).max(mean * 1.5).max(STRUCK);
+        let mut last: Option<usize> = None;
+        for i in 0..rise.len() {
+            let peak = rise[i] > needed && (i == 0 || rise[i] > rise[i - 1]) && (i + 1 == rise.len() || rise[i] >= rise[i + 1]);
+            if peak && last.is_none_or(|l| i - l >= STRUCK_APART) {
+                struck += 1;
+                last = Some(i);
+            }
+        }
+    }
+    if !(total > 0.0) || frames_heard == 0 {
+        return None;
+    }
+    let seconds = frames_heard as f32 * HOP as f32 / RATE as f32;
+    let swing = if loud.len() > 1 {
+        let mean = loud.iter().sum::<f32>() / loud.len() as f32;
+        (loud.iter().map(|l| (l - mean) * (l - mean)).sum::<f32>() / loud.len() as f32).sqrt()
+    } else {
+        0.0
+    };
+    Some(Measures { pace: struck as f32 / seconds, bass: (bass / total) as f32, bright: (weighted / total) as f32, swing })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Half a minute of something, sample by sample.
+    fn half_minute(f: impl Fn(usize) -> f32) -> Patches {
+        let audio: Vec<f32> = (0..30 * RATE as usize).map(f).collect();
+        prepare(&audio, PATCH_EVERY)
+    }
+
+    /// White noise, -1 to 1, by sample (the sample's number well mixed).
+    fn noise(i: usize) -> f32 {
+        let mut x = i as u32 ^ 0x9e37_79b9;
+        x ^= x >> 16;
+        x = x.wrapping_mul(0x7feb_352d);
+        x ^= x >> 15;
+        x = x.wrapping_mul(0x846c_a68b);
+        x ^= x >> 16;
+        (x >> 8) as f32 / (1u32 << 23) as f32 - 1.0
+    }
+
+    /// A drum-like hit `per_second` times a second: a burst of noise that
+    /// dies away in about 40 ms.
+    fn hits(per_second: usize) -> Patches {
+        let every = RATE as usize / per_second;
+        half_minute(move |i| noise(i) * 0.8 * (-((i % every) as f32) / 200.0).exp())
+    }
+
+    #[test]
+    fn pace_counts_the_notes_struck() {
+        let slow = measures(&hits(2)).unwrap().pace;
+        let mid = measures(&hits(6)).unwrap().pace;
+        let fast = measures(&hits(12)).unwrap().pace;
+        assert!((slow - 2.0).abs() < 0.6, "2 a second read as {slow}");
+        assert!((mid - 6.0).abs() < 1.2, "6 a second read as {mid}");
+        assert!((fast - 12.0).abs() < 2.5, "12 a second read as {fast}");
+        // (steady noise, and a held tone: nothing struck)
+        let noise = half_minute(|i| noise(i) * 0.5);
+        let tone = half_minute(|i| (2.0 * std::f32::consts::PI * 220.0 * i as f32 / RATE as f32).sin() * 0.5);
+        assert!(measures(&noise).unwrap().pace < 1.0, "noise read as {}", measures(&noise).unwrap().pace);
+        assert!(measures(&tone).unwrap().pace < 0.5, "a tone read as {}", measures(&tone).unwrap().pace);
+    }
+
+    #[test]
+    fn bass_and_brightness_follow_the_pitch() {
+        let tone = |hz: f32| half_minute(move |i| (2.0 * std::f32::consts::PI * hz * i as f32 / RATE as f32).sin() * 0.5);
+        let low = measures(&tone(60.0)).unwrap();
+        let high = measures(&tone(3000.0)).unwrap();
+        assert!(low.bass > 0.9, "a 60 Hz tone: bass {}", low.bass);
+        assert!(high.bass < 0.01, "a 3 kHz tone: bass {}", high.bass);
+        assert!(low.bright < 150.0, "a 60 Hz tone sits at {}", low.bright);
+        assert!((high.bright - 3000.0).abs() < 300.0, "a 3 kHz tone sits at {}", high.bright);
+        // (both at once, the low one twice as loud: most of it is bass)
+        let both = half_minute(|i| {
+            let t = 2.0 * std::f32::consts::PI * i as f32 / RATE as f32;
+            (60.0 * t).sin() * 0.5 + (3000.0 * t).sin() * 0.25
+        });
+        let m = measures(&both).unwrap();
+        assert!(m.bass > 0.6 && m.bass < 0.95, "bass {}", m.bass);
+    }
+
+    #[test]
+    fn swing_is_how_much_it_swells_and_drops() {
+        let steady = half_minute(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / RATE as f32).sin() * 0.5);
+        // (loud for two seconds, then 20 dB down for two)
+        let swelling = half_minute(|i| {
+            let quiet = (i / (2 * RATE as usize)) % 2 == 1;
+            (2.0 * std::f32::consts::PI * 440.0 * i as f32 / RATE as f32).sin() * if quiet { 0.05 } else { 0.5 }
+        });
+        let (a, b) = (measures(&steady).unwrap().swing, measures(&swelling).unwrap().swing);
+        assert!(a < 1.5, "a steady tone swings {a} dB");
+        assert!(b > 7.0, "20 dB up and down swings {b} dB");
+        assert!(measures(&Patches { data: Vec::new(), count: 0 }).is_none());
+    }
 
     #[test]
     fn mel_bands_cover_the_spectrum() {

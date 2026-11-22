@@ -129,6 +129,7 @@ let addMode = "track"; // what "add to library" adds, from Settings
 // (the Ban button after Queue, on or off: Settings, Hearts & Library)
 let banButton = false;
 let playerLinksWrapped = false; // Now Playing's links open Wrapped's pages, not Roon's
+let artOpensAlbum = true; // a click on Now Playing's album art opens the album, as its name does
 let queue = { zoneId: null, items: [] };
 // Wrapped (the menu over Roon's logo and the page over Roon's content):
 // Roon's sidebar width in real pixels (null = collapsed, undefined = no
@@ -284,6 +285,7 @@ function render(payload) {
 
   // Roon's "On" / "Performed by" labels in Now Playing are for tracks only
   trackText.classList.toggle("track", !!np);
+  paintArtLink();
   if (!zone) {
     showText("Roon: Toasted", "No zone", "");
   } else if (np) {
@@ -447,6 +449,8 @@ function applySettings(settings) {
   addMode = settings.libraryAddMode;
   banButton = !!settings.banButton;
   playerLinksWrapped = !!settings.playerLinksWrapped;
+  artOpensAlbum = settings.artOpensAlbum !== false;
+  paintArtLink();
   rememberPlayer = settings.wrapperRememberPlayer !== false;
   if (colorsChanged) applyColors();
   renderLibrary();
@@ -574,6 +578,29 @@ for (const [link, which] of [[title, "title"], [album, "album"], [artist, "artis
       await followPlayerLink(which);
     } catch (err) {
       console.error("wrapper_roon_link", err);
+    } finally {
+      linking = false;
+    }
+  });
+}
+
+// The album art in Now Playing links as the album's name does: a click on
+// it opens the playing song's album (Roon's page or Wrapped's, as "Now
+// Playing links" says). Off with "Album art" under Now Playing links
+// (Wrapped's Settings, General).
+function paintArtLink() {
+  stage.classList.toggle("art-links", artOpensAlbum && !!zone?.nowPlaying);
+}
+for (const cover of [stageArt, stageArtMissing]) {
+  cover.addEventListener("click", async (event) => {
+    if (!artOpensAlbum || stage.hidden || editing || !trackText.classList.contains("track")) return;
+    event.stopPropagation();
+    if (linking) return;
+    linking = true;
+    try {
+      await followPlayerLink("album");
+    } catch (err) {
+      console.error("album art link", err);
     } finally {
       linking = false;
     }
@@ -2989,6 +3016,8 @@ const wrappedTagsCheck = $("#editor-wrapped-tags");
 // (a title over each line: on unless unticked, and only there to tick
 // while Genres or Tags is on)
 const wrappedTitlesCheck = $("#editor-wrapped-titles");
+// ("Playing from", the playlist's name under the buttons: on unless unticked)
+const wrappedFromCheck = $("#editor-wrapped-from");
 const qualityFormatCheck = $("#editor-quality-format");
 const formatSide = $("#editor-format-side");
 const editorPlay = $("#editor-play");
@@ -3105,6 +3134,7 @@ function refreshEditor() {
   wrappedTitlesCheck.checked = labelsOn && layout.pieces.wrapped?.labelTitles !== false;
   wrappedTitlesCheck.disabled = !labelsOn;
   $("#editor-wrapped-titles-label").classList.toggle("off", !labelsOn);
+  wrappedFromCheck.checked = layout.pieces.wrapped?.from !== false;
   qualityFormatCheck.checked = !!layout.pieces.quality.format;
   // The side: greyed out (still in place) while File format is off
   formatSide.classList.toggle("disabled", !qualityFormatCheck.checked);
@@ -3729,12 +3759,14 @@ for (const [check, name] of [
   [wrappedGenresCheck, "genres"],
   [wrappedTagsCheck, "tags"],
   [wrappedTitlesCheck, "labelTitles"],
+  [wrappedFromCheck, "from"],
 ]) {
   check.addEventListener("change", () => {
     if (selected !== "wrapped") return;
     layout.pieces.wrapped[name] = check.checked;
     changed();
     renderLabels();
+    renderFromPiece();
   });
 }
 qualityFormatCheck.addEventListener("change", () => {
@@ -4414,6 +4446,105 @@ function renderDivePiece() {
   }
 }
 
+// ----- "Playing from": the playlist the zone's playing was started from in
+// Toasted (queue.rs keeps it per zone, over a restart too). It shows under
+// the Wrapped piece's buttons while the playing song is on that playlist and
+// so is the song before or after it, the way a Deep Dive's songs are told.
+// A Deep Dive or a Discover list says where its song is from itself, so
+// those keep their own lines. What was started in Roon itself isn't known.
+// Off with the Wrapped piece's "Playing from" in the layout editor. -----
+const pieceFrom = $("#wrapped-piece-from");
+const pieceFromWhy = pieceFrom.querySelector(".wrapped-piece-why");
+const playingFrom = new Map(); // zone id -> { kind, name, playlistId, at }, or null once asked
+let fromSongs = { key: "", handle: null, name: "", songs: [] }; // the playlist last asked for, and its songs
+listen("playing-from", (event) => {
+  const { zoneId, from } = event.payload || {};
+  if (!zoneId) return;
+  playingFrom.set(zoneId, from || null);
+  renderFromPiece();
+});
+async function loadPlayingFrom(zoneId) {
+  let from = null;
+  try {
+    from = (await invoke("roon_playing_from", { zoneId })) || null;
+  } catch {
+    // (asked again with the next zone change)
+  }
+  // (a playlist started meanwhile has said so itself)
+  if (playingFrom.get(zoneId) == null) playingFrom.set(zoneId, from);
+  renderFromPiece();
+}
+async function loadFromSongs(from, key) {
+  fromSongs = { key, handle: null, name: from.name, songs: [] };
+  try {
+    const lists = await invoke("library_playlists");
+    const list = lists.find((p) => (from.playlistId ? p.playlistId === from.playlistId : p.name === from.name));
+    if (!list) return;
+    const songs = await invoke("library_playlist_tracks", { handle: list.handle });
+    if (fromSongs.key !== key) return;
+    fromSongs = { key, handle: list.handle, name: list.name, songs: songs.map((s) => ({ title: s.title, artist: s.artist })) };
+  } catch {
+    return;
+  }
+  renderFromPiece();
+}
+// The playlist the playing song is played from ({ name, handle, at }), or null
+function fromSongNow() {
+  const np = zone?.nowPlaying;
+  if (!np || !libraryReady) return null;
+  if (!playingFrom.has(zone.zoneId)) {
+    playingFrom.set(zone.zoneId, null);
+    loadPlayingFrom(zone.zoneId);
+    return null;
+  }
+  const from = playingFrom.get(zone.zoneId);
+  if (!from) return null;
+  const key = `${from.playlistId || from.name}|${from.at}`;
+  if (fromSongs.key !== key) {
+    loadFromSongs(from, key);
+    return null;
+  }
+  if (!fromSongs.songs.length) return null;
+  const track = libraryTracks[zone.zoneId];
+  const lower = (t) => (t || "").toLowerCase();
+  // (the artists of a song come as one line, divided one way here and another there: the first one named)
+  const first = (a) => lower(a).split(/ \/ |, |; /)[0].trim();
+  const isIt = (s, title, artist) => !!s.title && lower(s.title) === lower(title) && (!first(s.artist) || lower(artist).includes(first(s.artist)) || lower(s.artist).includes(first(artist)));
+  const song = fromSongs.songs.find((s) => isIt(s, track?.title || np.title, np.artist));
+  if (!song) return null;
+  const near = [zoneSongs.get(zone.zoneId)?.before];
+  if (queue?.zoneId === zone.zoneId && queue.items?.[0]?.title === np.title) near.push(queue.items[1]);
+  if (!near.some((n) => n && fromSongs.songs.some((o) => o !== song && isIt(o, n.title, n.artist)))) return null;
+  return { name: fromSongs.name, handle: fromSongs.handle, at: from.at };
+}
+function renderFromPiece() {
+  const wanted = layout?.pieces?.wrapped?.from !== false;
+  const found = wanted ? fromSongNow() : null;
+  const show = !!found && !diveSongNow() && !discoverSongNow();
+  const key = show ? `${found.name}|${found.at}` : "";
+  if (pieceFrom.dataset.key === key) return;
+  pieceFrom.dataset.key = key;
+  pieceFrom.hidden = !show;
+  // (its size changed: the pieces placed again)
+  if (!stage.hidden) requestAnimationFrame(() => layoutStage());
+  if (!show) return;
+  const lead = document.createElement("div");
+  lead.className = "wrapped-piece-why-lead";
+  lead.textContent = "Playing from";
+  const big = document.createElement("div");
+  big.className = "wrapped-piece-why-names";
+  const name = document.createElement("button");
+  name.className = "wrapped-piece-link";
+  name.textContent = found.name;
+  name.title = "Open the playlist in Wrapped";
+  name.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (found.handle) openWrappedFromStage({ page: "playlist", handle: found.handle, name: found.name });
+  });
+  big.append(name);
+  pieceFromWhy.replaceChildren(lead, big);
+}
+
 let heartSent = "";
 // ----- The playing song's genres and tags, in Now Playing's Wrapped piece
 // above what Wrapped says about the song. Two switches in the layout
@@ -4509,6 +4640,7 @@ function renderLabels() {
 function renderRating() {
   // (and the Deep Dive line next to it, which follows the same changes)
   renderDivePiece();
+  renderFromPiece();
   renderLabels();
   const song = discoverSongNow();
   const inPiece = !stage.hidden && layout?.pieces?.wrapped?.visible !== false;
@@ -4911,6 +5043,63 @@ function setQueueOpen(open) {
 queueBtn.addEventListener("click", () => setQueueOpen(queuePanel.hidden));
 $("#queue-close").addEventListener("click", () => setQueueOpen(false));
 
+// The queue panel's width: its left edge is dragged (a double-click puts the
+// usual width back). Kept on this PC between runs. Never narrower than its
+// own buttons need, and never so wide that less than a third of the window
+// is left beside it.
+const QUEUE_WIDTH_KEY = "wrapper.queueWidth";
+const QUEUE_WIDTH = { usual: 380, least: 300 };
+function queueWidthFits(px) {
+  const most = Math.max(QUEUE_WIDTH.least, Math.round(window.innerWidth * (2 / 3)));
+  return Math.min(Math.max(Math.round(px), QUEUE_WIDTH.least), most);
+}
+function setQueueWidth(px, keep) {
+  const width = queueWidthFits(px);
+  queuePanel.style.width = `${width}px`;
+  if (!keep) return;
+  try {
+    if (width === QUEUE_WIDTH.usual) localStorage.removeItem(QUEUE_WIDTH_KEY);
+    else localStorage.setItem(QUEUE_WIDTH_KEY, String(width));
+  } catch {
+    // (no storage: the width holds for this run)
+  }
+}
+{
+  let kept = NaN;
+  try {
+    kept = Number(localStorage.getItem(QUEUE_WIDTH_KEY));
+  } catch {
+    // (no storage)
+  }
+  if (kept >= QUEUE_WIDTH.least) setQueueWidth(kept, false);
+  // (a window made smaller: the panel keeps to its share of it)
+  window.addEventListener("resize", () => {
+    if (queuePanel.style.width) setQueueWidth(parseFloat(queuePanel.style.width), false);
+  });
+  const grip = $("#queue-grip");
+  let from = null; // { x, width } while the edge is held
+  grip.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    from = { x: event.clientX, width: queuePanel.getBoundingClientRect().width };
+    grip.setPointerCapture(event.pointerId);
+    queuePanel.classList.add("resizing");
+  });
+  grip.addEventListener("pointermove", (event) => {
+    if (from) setQueueWidth(from.width + (from.x - event.clientX), false);
+  });
+  const letGo = () => {
+    if (!from) return;
+    from = null;
+    queuePanel.classList.remove("resizing");
+    setQueueWidth(queuePanel.getBoundingClientRect().width, true);
+  };
+  grip.addEventListener("pointerup", letGo);
+  grip.addEventListener("pointercancel", letGo);
+  grip.addEventListener("lostpointercapture", letGo);
+  grip.addEventListener("dblclick", () => setQueueWidth(QUEUE_WIDTH.usual, true));
+}
+
 // A date for playlist names ("Oct 17, 1:55 AM")
 function playlistStamp() {
   return new Date().toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -5249,9 +5438,31 @@ function playlistMark(kind) {
 const PIN_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
 const playlistKey = (p) => p.playlistId || `name:${p.name}`;
+// Whose a playlist is: the profile it was given to by hand (Wrapped's settings, `playlistProfiles`; "" is
+// everyone), else the one Roon says made it, else nobody's (everyone's). With "Only this profile's
+// playlists" on (Settings, General; off by default), another profile's playlists don't show: not on the
+// Playlists page, not in the side menu, not under Add to Playlist.
+function playlistOwner(p) {
+  const given = wrappedSettings?.playlistProfiles?.[playlistKey(p)];
+  if (given != null) return given || null;
+  return p.profileId || null;
+}
+function ownPlaylists(list) {
+  const me = profileState?.current;
+  if (!wrappedSettings?.ownPlaylistsOnly || !me) return list;
+  return list.filter((p) => {
+    const owner = playlistOwner(p);
+    return !owner || owner === me;
+  });
+}
 const pinnedPlaylistKeys = () => (Array.isArray(wrappedSettings?.pinnedPlaylists) ? wrappedSettings.pinnedPlaylists : []);
 // (where the Playlists page was scrolled to, kept over the redraw a pin or a move asks for)
 let playlistsScrollTo = null;
+// (what the Playlists page's search box holds: as typed, and as it is matched)
+let playlistsFindTyped = "";
+let playlistsFind = "";
+// (and the Roon tag picked beside it, by name; "" for any)
+let playlistsTag = "";
 async function savePinnedPlaylists(keys) {
   try {
     wrappedSettings = await invoke("wrapped_settings_update", { changes: { pinnedPlaylists: keys } });
@@ -5296,19 +5507,24 @@ function dragGhost(el, grab) {
 }
 
 // A pinned playlist's entry or row, dragged up or down among the other pinned ones (with the pointer: the
-// window hands the browser's own drags to Tauri, see columnDraggable)
-function pinDraggable(el, key) {
+// window hands the browser's own drags to Tauri, see columnDraggable). `how`, for other pins than the
+// playlists': { keys(), save(keys) } for the order they are kept in, and `grid` for cards side by side
+// (the nearest one in both directions, where rows only go by height).
+function pinDraggable(el, key, how = null) {
   el.classList.add("pin-drag");
   el.dataset.pinKey = key;
+  // (pressed on a picture, the browser starts a drag of its own and takes the pointer away: not here)
+  el.addEventListener("dragstart", (event) => event.preventDefault());
   el.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || event.target.closest(".icon-btn, .pin-toggle")) return;
+    if (event.button !== 0 || event.target.closest(".icon-btn, .pin-toggle, .wrapped-card-ban")) return;
+    const startX = event.clientX;
     const startY = event.clientY;
     let moving = false;
     let over = null;
     let ghost = null;
     const clear = () => over?.classList.remove("drop-before", "drop-after");
     const move = (e) => {
-      if (!moving && Math.abs(e.clientY - startY) < 5) return;
+      if (!moving && (how?.grid ? Math.hypot(e.clientX - startX, e.clientY - startY) : Math.abs(e.clientY - startY)) < 5) return;
       if (!moving) {
         moving = true;
         ghost = dragGhost(el, event);
@@ -5320,7 +5536,7 @@ function pinDraggable(el, key) {
       let gap = Infinity;
       for (const other of el.parentElement.querySelectorAll(":scope > .pin-drag")) {
         const box = other.getBoundingClientRect();
-        const off = Math.abs(e.clientY - (box.top + box.bottom) / 2);
+        const off = how?.grid ? Math.hypot(e.clientX - (box.left + box.right) / 2, e.clientY - (box.top + box.bottom) / 2) : Math.abs(e.clientY - (box.top + box.bottom) / 2);
         if (off < gap) {
           gap = off;
           best = other;
@@ -5350,7 +5566,9 @@ function pinDraggable(el, key) {
       };
       window.addEventListener("click", swallow, { capture: true, once: true });
       setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 80);
-      if (over) savePinnedPlaylists(columnMoved(pinnedPlaylistKeys(), key, over.dataset.pinKey));
+      if (!over) return;
+      if (how) how.save(columnMoved(how.keys(), key, over.dataset.pinKey));
+      else savePinnedPlaylists(columnMoved(pinnedPlaylistKeys(), key, over.dataset.pinKey));
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -5362,7 +5580,7 @@ async function openPlaylistMenu(anchor, tracksOf) {
   const say = (text) => (stage.hidden ? wrappedToast(text) : wrappedToastStage(text));
   let lists;
   try {
-    lists = newestPlaylistsFirst(await invoke("library_playlists"));
+    lists = newestPlaylistsFirst(ownPlaylists(await invoke("library_playlists")));
   } catch (err) {
     return say(String(err));
   }
@@ -5492,7 +5710,9 @@ const ROON_LOGO = { x: 14, y: 16, width: 100, height: 36 };
 // Roon's content header (the row with the back and forward arrows): where a
 // button fits after the forward arrow, and, with the sidebar collapsed,
 // after the hamburger (Home has no arrows then) or after all of them
-const ROON_HEADER = { y: 12, height: 38, afterBack: 124, afterHamburger: 56, afterBoth: 172 };
+// (`selection`: how far Roon's own buttons reach from the row's left end while songs are selected,
+// "2 selected", Play now and the three dots; `rightIcons`: the room Roon's icons take at its right end)
+const ROON_HEADER = { y: 12, height: 38, afterBack: 124, afterHamburger: 56, afterBoth: 172, selection: 392, rightIcons: 120 };
 // Roon's sidebar width while skin.rs hasn't measured it yet (Roon collapses
 // it by itself in windows narrower than about 1400)
 const ROON_SIDEBAR = 248;
@@ -5619,8 +5839,10 @@ function layoutWrapped() {
 
   // The content-header button: on Roon's album and artist pages it opens
   // that page in Wrapped; with the sidebar collapsed it stands in for the
-  // sidebar button on every page. It sits after Roon's back arrow (and
-  // hamburger), in the header row that doesn't scroll.
+  // sidebar button on every page. It sits in the middle of Roon's header
+  // row (which doesn't scroll), where Roon itself shows nothing. Right
+  // after Roon's back arrow, where it sat at first, it covered Roon's own
+  // buttons while songs were selected: those take the row's left end.
   const contentLeft = h.left + (collapsed ? 0 : width);
   // Not while the Wrapped page is open (it would sit over the page's own
   // header, and "open this album" is moot then)
@@ -5628,7 +5850,12 @@ function layoutWrapped() {
   wrappedPageBtn.hidden = !showPage;
   wrappedPageOpen.textContent = here ? (here.find ? "Find artist in Wrapped" : `Open ${here.page} in Wrapped`) : "Wrapped";
   const offset = !collapsed ? ROON_HEADER.afterBack : roonNav.page === "home" || !roonNav.page ? ROON_HEADER.afterHamburger : ROON_HEADER.afterBoth;
-  wrappedPageBtn.style.left = `${contentLeft + offset}px`;
+  // (a narrow window: still right of Roon's selection buttons and left of
+  // its icons at the row's right end; with no room for that, after the arrows)
+  const contentWidth = h.right - contentLeft;
+  const own = wrappedPageBtn.offsetWidth;
+  const middle = Math.min(Math.max((contentWidth - own) / 2, ROON_HEADER.selection), contentWidth - own - ROON_HEADER.rightIcons);
+  wrappedPageBtn.style.left = `${Math.round(contentLeft + Math.max(offset, middle))}px`;
   wrappedPageBtn.style.top = `${h.top + ROON_HEADER.y}px`;
   wrappedPageBtn.style.height = `${ROON_HEADER.height}px`;
   // Roon's own background around the rounded corners (the window's cut-out
@@ -5873,6 +6100,7 @@ function fillWrappedSide() {
       invoke("library_playlists")
         .then((list) => {
           if (fill !== wrappedSideFill) return;
+          list = ownPlaylists(list);
           const same = sidePlaylists && JSON.stringify(sidePlaylists) === JSON.stringify(list);
           sidePlaylists = list;
           if (!same) paint(list);
@@ -7109,69 +7337,111 @@ const WRAPPED_PAGES = {
     wrappedBody.append(wrappedNote("Loading..."));
     let list;
     try {
-      list = await invoke("library_playlists");
+      list = ownPlaylists(await invoke("library_playlists"));
     } catch (err) {
       if (ticket === wrappedTicket) wrappedFailed(err);
       return;
     }
     if (ticket !== wrappedTicket) return;
-    wrappedBody.replaceChildren(wrappedCorner("Ban list", () => openWrappedPage({ page: "banlist" })));
-    // The pinned ones first, in the order they were dragged into; then the three sections, in the order
-    // their arrows put them (Wrapped's settings, `playlistSections`), each newest first
-    const pins = pinnedPlaylistKeys();
-    const pinned = pins.map((key) => list.find((p) => playlistKey(p) === key)).filter(Boolean);
-    const loose = list.filter((p) => !pins.includes(playlistKey(p)));
-    const week = thisWeeksLists(loose);
-    const mine = newestPlaylistsFirst(loose.filter((p) => isWrappedPlaylist(p) && !isThisWeeksList(p)));
-    const others = newestPlaylistsFirst(loose.filter((p) => !isWrappedPlaylist(p)));
-    if (pinned.length) wrappedBody.append(wrappedSection("Pinned"), playlistRows(pinned, false, true));
-    const sections = {
-      discover: ["This week's Discover", week, true],
-      wrapped: ["Made by Wrapped", mine, true],
-      other: ["Your other playlists", others, false],
-    };
-    const saved = Array.isArray(wrappedSettings?.playlistSections) ? wrappedSettings.playlistSections.filter((id) => sections[id]) : [];
-    const order = [...new Set([...saved, ...Object.keys(sections)])];
-    const shown = order.filter((id) => sections[id][1].length);
-    const moveSection = async (id, by) => {
-      // (past the next one that shows, so every press is seen)
-      const at = shown.indexOf(id);
-      const other = shown[at + by];
-      if (!other) return;
-      const next = order.slice();
-      const [a, b] = [next.indexOf(id), next.indexOf(other)];
-      [next[a], next[b]] = [next[b], next[a]];
-      try {
-        wrappedSettings = await invoke("wrapped_settings_update", { changes: { playlistSections: next } });
-      } catch (err) {
-        return wrappedToast(String(err));
+    const corner = wrappedCorner("Ban list", () => openWrappedPage({ page: "banlist" }));
+    // A search box over the lists: only the playlists whose names hold what's typed show. What was typed
+    // stays while the page is drawn again (a pin, a move, coming back from a playlist).
+    const find = wrappedFilter("Search playlists", (q) => {
+      playlistsFind = q;
+      paint();
+    });
+    find.value = playlistsFindTyped;
+    find.addEventListener("input", () => (playlistsFindTyped = find.value));
+    const tools = document.createElement("div");
+    tools.className = "wrapped-playlists-tools";
+    tools.append(find);
+    corner.prepend(tools);
+    // Your Roon tags as a filter beside it (Roon tags playlists as it does albums and songs): there once a
+    // playlist carries one
+    const tagNames = [...new Set(list.flatMap((p) => (p.tags || []).map((t) => t.name)))].sort((a, b) => a.localeCompare(b));
+    if (!tagNames.includes(playlistsTag)) playlistsTag = "";
+    if (tagNames.length) {
+      const pick = document.createElement("select");
+      pick.className = "wrapped-shuffle-select wrapped-playlists-tag";
+      pick.title = "Only the playlists with this Roon tag";
+      pick.append(new Option("Any tag", ""));
+      for (const name of tagNames) pick.append(new Option(name, name));
+      pick.value = playlistsTag;
+      pick.addEventListener("change", () => {
+        playlistsTag = pick.value;
+        paint();
+      });
+      tools.append(pick);
+    }
+    const holder = document.createElement("div");
+    wrappedBody.replaceChildren(corner, holder);
+    const paint = () => {
+      holder.replaceChildren();
+      const q = playlistsFind;
+      const tag = playlistsTag;
+      const found = list.filter((p) => (!q || (p.name || "").toLowerCase().includes(q)) && (!tag || (p.tags || []).some((t) => t.name === tag)));
+      if ((q || tag) && !found.length) {
+        const what = [q ? `"${playlistsFindTyped.trim()}" in its name` : "", tag ? `the tag ${tag}` : ""].filter(Boolean).join(" and ");
+        return holder.append(wrappedNote(`No playlist has ${what}.`));
       }
-      playlistsScrollTo = wrappedBody.scrollTop;
-      renderWrapped();
-    };
-    for (const id of shown) {
-      const [title, rows, mineRows] = sections[id];
-      const head = wrappedSection(title);
-      head.classList.add("wrapped-playlists-head");
-      if (shown.length > 1) {
-        const arrows = document.createElement("span");
-        arrows.className = "wrapped-playlists-arrows";
-        for (const [by, label, d] of [
-          [-1, "Move this section up", "m18 15-6-6-6 6"],
-          [1, "Move this section down", "m6 9 6 6 6-6"],
-        ]) {
-          const icon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
-          const btn = wrappedIconButton(icon, label, () => moveSection(id, by), "wrapped-playlists-arrow");
-          btn.disabled = !shown[shown.indexOf(id) + by];
-          arrows.append(btn);
+      // The pinned ones first, in the order they were dragged into; then the three sections, in the order
+      // their arrows put them (Wrapped's settings, `playlistSections`), each newest first
+      const pins = pinnedPlaylistKeys();
+      const pinned = pins.map((key) => found.find((p) => playlistKey(p) === key)).filter(Boolean);
+      const loose = found.filter((p) => !pins.includes(playlistKey(p)));
+      const week = thisWeeksLists(loose);
+      const mine = newestPlaylistsFirst(loose.filter((p) => isWrappedPlaylist(p) && !isThisWeeksList(p)));
+      const others = newestPlaylistsFirst(loose.filter((p) => !isWrappedPlaylist(p)));
+      if (pinned.length) holder.append(wrappedSection("Pinned"), playlistRows(pinned, false, true));
+      const sections = {
+        discover: ["This week's Discover", week, true],
+        wrapped: ["Made by Wrapped", mine, true],
+        other: ["Your other playlists", others, false],
+      };
+      const saved = Array.isArray(wrappedSettings?.playlistSections) ? wrappedSettings.playlistSections.filter((id) => sections[id]) : [];
+      const order = [...new Set([...saved, ...Object.keys(sections)])];
+      const shown = order.filter((id) => sections[id][1].length);
+      const moveSection = async (id, by) => {
+        // (past the next one that shows, so every press is seen)
+        const at = shown.indexOf(id);
+        const other = shown[at + by];
+        if (!other) return;
+        const next = order.slice();
+        const [a, b] = [next.indexOf(id), next.indexOf(other)];
+        [next[a], next[b]] = [next[b], next[a]];
+        try {
+          wrappedSettings = await invoke("wrapped_settings_update", { changes: { playlistSections: next } });
+        } catch (err) {
+          return wrappedToast(String(err));
         }
-        head.append(arrows);
+        playlistsScrollTo = wrappedBody.scrollTop;
+        renderWrapped();
+      };
+      for (const id of shown) {
+        const [title, rows, mineRows] = sections[id];
+        const head = wrappedSection(title);
+        head.classList.add("wrapped-playlists-head");
+        if (shown.length > 1) {
+          const arrows = document.createElement("span");
+          arrows.className = "wrapped-playlists-arrows";
+          for (const [by, label, d] of [
+            [-1, "Move this section up", "m18 15-6-6-6 6"],
+            [1, "Move this section down", "m6 9 6 6 6-6"],
+          ]) {
+            const icon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+            const btn = wrappedIconButton(icon, label, () => moveSection(id, by), "wrapped-playlists-arrow");
+            btn.disabled = !shown[shown.indexOf(id) + by];
+            arrows.append(btn);
+          }
+          head.append(arrows);
+        }
+        holder.append(head, playlistRows(rows, mineRows));
       }
-      wrappedBody.append(head, playlistRows(rows, mineRows));
-    }
-    if (!mine.length && !week.length && !pinned.some(isWrappedPlaylist)) {
-      wrappedBody.append(wrappedNote("Wrapped hasn't made any playlists yet. On an album page, the list button saves the album as one."));
-    }
+      if (!q && !tag && !mine.length && !week.length && !pinned.some(isWrappedPlaylist)) {
+        holder.append(wrappedNote("Wrapped hasn't made any playlists yet. On an album page, the list button saves the album as one."));
+      }
+    };
+    paint();
     if (playlistsScrollTo != null) {
       wrappedBody.scrollTop = playlistsScrollTo;
       playlistsScrollTo = null;
@@ -7677,7 +7947,31 @@ function divePicksPayload() {
 // (the Deep Dive it's about, when taken up again: its build time) }
 let diveChat = null;
 // The turns tier 2 reads (the page's own notes left out)
-const diveHistory = (chat) => chat.turns.filter((t) => t.from !== "note");
+// (a Breakdown goes with its marked points flagged: see diveMarkedText)
+const diveHistory = (chat) => chat.turns.filter((t) => t.from !== "note").map((t) => (t.from === "breakdown" ? { from: t.from, text: diveMarkedText(t) } : t));
+
+// A Breakdown's points can be marked as the ones that matter most to you
+// (turn.marked: which paragraphs). Tier 2 reads a marked paragraph with
+// DIVE_MARK in front of it, and that's how it's kept with the Deep Dive
+// too; diveUnmark reads the marks back out of a kept one.
+const DIVE_MARK = "[!] ";
+const diveParas = (text) =>
+  String(text)
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+function diveMarkedText(turn) {
+  diveUnmark(turn);
+  return diveParas(turn.text)
+    .map((p, i) => (turn.marked.includes(i) ? DIVE_MARK + p : p))
+    .join("\n\n");
+}
+function diveUnmark(turn) {
+  if (turn.marked) return;
+  const paras = diveParas(turn.text);
+  turn.marked = paras.flatMap((p, i) => (p.startsWith(DIVE_MARK) ? [i] : []));
+  turn.text = paras.map((p) => (p.startsWith(DIVE_MARK) ? p.slice(DIVE_MARK.length) : p)).join("\n\n");
+}
 
 // A Deep Dive at work (tier 2 thinking, or the playlist being made): Roon's
 // own page changes don't close Wrapped meanwhile
@@ -7756,10 +8050,14 @@ async function diveTalk() {
     const reply = await invoke("wrapped_dive_chat", { picks: divePicksPayload(), text: diveText, source: diveSource, history: diveHistory(chat), follows: chat.follows ?? null, mode: chat.mode || "deeper" });
     if (diveChat !== chat) return;
     chat.waiting = false;
-    chat.plan = { summary: reply.summary, source: diveSource, count: reply.count, perArtist: reply.perArtist };
+    chat.plan = { summary: reply.summary, source: diveSource, count: reply.count, perArtist: reply.perArtist, sound: reply.sound || "", measures: !!reply.measures };
     if (reply.say) chat.turns.push({ from: "dive", text: reply.say });
-    if (reply.done) return diveBuild(reply.say);
-    chat.asking = true;
+    // (a talk that asked: what it settled is shown first, to check or
+    // change, unless Settings turns that off; "Make the playlist" from
+    // your words alone makes it at once, as it says)
+    if (reply.done && (chat.mode === "make" || wrappedSettings?.diveSettled === false)) return diveBuild(reply.say);
+    chat.settled = !!reply.done;
+    chat.asking = !reply.done;
   } catch (err) {
     if (diveChat !== chat) return;
     chat.waiting = false;
@@ -7809,23 +8107,52 @@ async function diveBreak() {
   } finally {
     unlisten();
   }
-  // (and its question: what you want from it)
-  diveTalk();
+  // (its question waits until you've marked what matters most, or said
+  // that all of it does, with Continue)
+  chat.waiting = false;
+  chat.marking = true;
+  diveChatRedraw();
+  diveToFront();
 }
 
 // A Breakdown in the talk: its paragraphs, each point's claim in bold (the
 // words between ** and **), "In short" set apart, and Copy under it
-function diveBreakdownRow(text) {
+const MARK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 16.9l-5.4 2.9 1.1-6.1-4.5-4.3 6.1-.8z"/></svg>';
+function diveBreakdownRow(turn) {
+  diveUnmark(turn);
+  const text = turn.text;
   const row = document.createElement("div");
   row.className = "dive-msg from-dive breakdown";
   row.insertAdjacentHTML("beforeend", diveIcon());
   const bubble = document.createElement("div");
   bubble.className = "dive-msg-text dive-breakdown";
-  for (const part of String(text).split(/\n\s*\n/)) {
-    const words = part.trim();
-    if (!words) continue;
+  for (const [at, words] of diveParas(text).entries()) {
+    const point = document.createElement("div");
+    point.className = "dive-point";
     const p = document.createElement("p");
-    if (/^in short:/i.test(words.replace(/\*/g, ""))) p.className = "short";
+    const short = /^in short:/i.test(words.replace(/\*/g, ""));
+    if (short) {
+      p.className = "short";
+      point.append(document.createElement("span"));
+    } else {
+      // (the button beside a point: this one matters most to me)
+      const mark = document.createElement("button");
+      mark.className = "dive-mark";
+      mark.innerHTML = MARK_ICON;
+      const paint = () => {
+        const on = turn.marked.includes(at);
+        point.classList.toggle("marked", on);
+        mark.setAttribute("aria-pressed", String(on));
+        mark.title = on ? "Marked as mattering most to you. Click to unmark." : "Mark this as mattering most to you";
+      };
+      mark.addEventListener("click", () => {
+        turn.marked = turn.marked.includes(at) ? turn.marked.filter((i) => i !== at) : [...turn.marked, at];
+        paint();
+      });
+      paint();
+      point.append(mark);
+    }
+    point.append(p);
     words.split(/\*\*(.+?)\*\*/s).forEach((piece, i) => {
       if (!piece) return;
       if (i % 2) {
@@ -7834,7 +8161,7 @@ function diveBreakdownRow(text) {
         p.append(strong);
       } else p.append(piece);
     });
-    bubble.append(p);
+    bubble.append(point);
   }
   const copy = document.createElement("button");
   copy.className = "dive-chat-over dive-breakdown-copy";
@@ -7860,9 +8187,9 @@ function diveChatPanel() {
   log.className = "dive-chat-log";
   const broken = chat.turns.some((t) => t.from === "breakdown");
   if (broken) log.classList.add("has-breakdown");
-  const message = (from, text, asking = false) => {
+  const message = (from, text, asking = false, turn = null) => {
     if (from === "note") return log.append(wrappedNote(text, "wrapped-note small dive-note"));
-    if (from === "breakdown") return log.append(diveBreakdownRow(text));
+    if (from === "breakdown") return log.append(diveBreakdownRow(turn));
     const row = document.createElement("div");
     row.className = `dive-msg from-${from}${asking ? " asking" : ""}`;
     if (from === "dive") row.insertAdjacentHTML("beforeend", diveIcon());
@@ -7874,7 +8201,8 @@ function diveChatPanel() {
     log.append(row);
   };
   // (its question waiting for an answer flashes until you start on one)
-  chat.turns.forEach((t, i) => message(t.from, t.text, chat.asking && !chat.waiting && i === chat.turns.length - 1 && t.from === "dive"));
+  chat.turns.forEach((t, i) => message(t.from, t.text, chat.asking && !chat.waiting && i === chat.turns.length - 1 && t.from === "dive", t));
+  if (chat.marking && !chat.waiting) log.append(wrappedNote("Mark the points that matter most to you with the star beside them, then press Continue. With none marked, all of it counts the same.", "wrapped-note small dive-note"));
   if (chat.waiting) message("dive", null);
   if (chat.waiting && chat.progress) log.append(wrappedNote(chat.progress, "wrapped-note small dive-note"));
   panel.append(log);
@@ -7882,6 +8210,27 @@ function diveChatPanel() {
   if (chat.plan) {
     const p = chat.plan;
     panel.append(wrappedNote(`So far: ${DIVE_SOURCES[p.source] || DIVE_SOURCES.both} · ${p.count} songs · ${p.perArtist} per artist`, "wrapped-note small dive-chat-plan"));
+  }
+  // What the talk settled, in the words the playlist is made from: yours
+  // to check and change before it's made (a build takes minutes, and goes
+  // by nothing else)
+  if (chat.settled && chat.plan && !chat.waiting) {
+    const box = document.createElement("div");
+    box.className = "dive-settled";
+    const title = document.createElement("div");
+    title.className = "dive-settled-title";
+    title.textContent = "What it will go by";
+    const words = document.createElement("textarea");
+    words.className = "wrapped-search dive-settled-text";
+    words.rows = 6;
+    words.maxLength = 1500;
+    words.value = chat.plan.summary || "";
+    words.setAttribute("aria-label", "What the playlist will be made from");
+    words.addEventListener("input", () => {
+      chat.plan.summary = words.value;
+    });
+    box.append(title, words, wrappedNote("The playlist is made from this. Change anything it got wrong here, or say more below. Then make it.", "wrapped-note small"));
+    panel.append(box);
   }
   if (chat.mode === "make") {
     const actions = document.createElement("div");
@@ -7912,7 +8261,7 @@ function diveChatPanel() {
   input.className = "wrapped-search dive-chat-input";
   input.rows = 2;
   input.maxLength = 600;
-  input.placeholder = "Answer, ask what it means, or say more...";
+  input.placeholder = chat.marking ? "Optional: say already what you want from it..." : chat.settled ? "Say more, or make it..." : "Answer, ask what it means, or say more...";
   input.value = chat.draft || "";
   input.disabled = chat.waiting;
   const stopAsking = () => {
@@ -7927,7 +8276,7 @@ function diveChatPanel() {
   input.addEventListener("pointerdown", stopAsking);
   const send = document.createElement("button");
   send.className = "wrapped-button";
-  send.textContent = chat.error && !chat.draft ? "Try again" : "Send";
+  send.textContent = chat.error && !chat.draft ? "Try again" : chat.marking ? "Continue" : "Send";
   send.disabled = chat.waiting;
   const sendNow = () => {
     const text = input.value.trim();
@@ -7935,7 +8284,9 @@ function diveChatPanel() {
     // (a Breakdown that didn't come: Try again asks for it again)
     if (chat.breaking) return diveBreak();
     if (text) chat.turns.push({ from: "listener", text });
-    else if (!chat.error) return input.focus();
+    else if (!chat.error && !chat.marking) return input.focus();
+    chat.marking = false;
+    chat.settled = false;
     chat.draft = "";
     diveTalk();
   };
@@ -7951,8 +8302,8 @@ function diveChatPanel() {
   actions.className = "dive-chat-actions";
   const make = document.createElement("button");
   make.className = "wrapped-play dive-go small";
-  make.innerHTML = `${diveIcon()}<span>Make it now</span>`;
-  make.title = "Skip the rest of the questions and make it with what's settled";
+  make.innerHTML = `${diveIcon()}<span>${chat.settled ? "Make it" : "Make it now"}</span>`;
+  make.title = chat.settled ? "Make the playlist from what's settled above" : "Skip the rest of the questions and make it with what's settled";
   make.disabled = chat.waiting;
   make.addEventListener("click", () => diveBuild());
   const over = document.createElement("button");
@@ -7968,7 +8319,7 @@ function diveChatPanel() {
   panel.append(row, actions);
   requestAnimationFrame(() => {
     // (a Breakdown is read from its top, until you've answered)
-    log.scrollTop = broken && !chat.turns.some((t) => t.from === "listener") ? 0 : log.scrollHeight;
+    log.scrollTop = broken && (chat.marking || chat.breaking) ? 0 : log.scrollHeight;
     if (!chat.waiting && panel.isConnected) input.focus({ preventScroll: true });
   });
   return panel;
@@ -7995,7 +8346,7 @@ async function diveBuild(said, opts = {}) {
     const made = status.dives[0];
     // (the new one opens on its songs)
     if (made) diveOpen.add(made.builtAt);
-    wrappedToast(`Made ${made?.name || (opts.smart ? "your Smart Radio" : "your Deep Dive")}.`);
+    wrappedToast(`Made ${made?.name || (opts.smart ? "your Smart Radio" : "your Deep Dive")}.${made?.short ? ` ${made.short}` : ""}`);
   } catch (err) {
     wrappedToast(String(err));
     if (chat) {
@@ -8009,6 +8360,88 @@ async function diveBuild(said, opts = {}) {
     // (back on Deep Dive, wherever you went meanwhile)
     diveToFront(true);
   }
+}
+
+// How the talk about a Deep Dive made earlier opens: with the thumbs you
+// gave its songs (and the ones you swapped out), when there are any
+function diveTakeUpOpening(d) {
+  const hits = d.songs.filter((s) => s.liked === true).length;
+  const misses = d.songs.filter((s) => s.liked === false).length + (d.misses?.length || 0);
+  if (hits + misses) {
+    const of = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    return `You marked ${of(hits, "hit", "hits")} and ${of(misses, "miss", "misses")} on it, and the next one goes by those. Anything to add: what the hits got right, what the misses got wrong, or what the next one should do differently?`;
+  }
+  const thumbs = wrappedSettings?.diveThumbs !== false ? " You can also mark them first, with the thumbs on its songs." : "";
+  return `How did it turn out? Tell me which songs hit the mark and which missed, and I'll dig deeper from there.${thumbs}`;
+}
+
+// The thumbs on a Deep Dive's songs (Discover's, drawn the same)
+const THUMB_UP_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>';
+const THUMB_DOWN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>';
+
+// A made Deep Dive's song: a thumb up, a thumb down and Swap. The thumbs
+// are what the next try goes by ("Talk it over"): its hits are heard as
+// what you want, its misses as what to stay away from. Swap takes the
+// song off the playlist now and puts the next best spare at its end.
+function diveSongTools(d, s, li) {
+  const tools = document.createElement("span");
+  tools.className = "dive-song-tools";
+  const buttons = {};
+  const paint = () => {
+    buttons.up.classList.toggle("on", s.liked === true);
+    buttons.down.classList.toggle("on", s.liked === false);
+    li.classList.toggle("miss", s.liked === false);
+  };
+  for (const [name, liked, icon, label] of [
+    ["up", true, THUMB_UP_ICON, "A hit: more like this next time"],
+    ["down", false, THUMB_DOWN_ICON, "A miss: less like this next time"],
+  ]) {
+    const b = document.createElement("button");
+    b.className = `dive-thumb ${name}`;
+    b.innerHTML = icon;
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      // (the same thumb again takes it back)
+      const next = s.liked === liked ? null : liked;
+      try {
+        diveLists = (await invoke("wrapped_dive_rate", { builtAt: d.builtAt, artist: s.artist, title: s.title, liked: next })).dives;
+        s.liked = next;
+        paint();
+      } catch (err) {
+        wrappedToast(String(err));
+      }
+    });
+    buttons[name] = b;
+    tools.append(b);
+  }
+  const spares = d.spares?.length || 0;
+  const swap = document.createElement("button");
+  swap.className = "dive-swap";
+  swap.textContent = "Swap";
+  swap.disabled = !spares || !d.playlist;
+  swap.title = !d.playlist ? "Its playlist isn't in Roon any more" : spares ? `Take it off the playlist and put the next best song at its end (${spares} to spare)` : "No spare songs left for this one";
+  swap.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    swap.disabled = true;
+    swap.textContent = "Swapping...";
+    try {
+      const status = await invoke("wrapped_dive_swap", { builtAt: d.builtAt, artist: s.artist, title: s.title });
+      diveLists = status.dives;
+      const now = status.dives.find((x) => x.builtAt === d.builtAt);
+      const came = now?.songs.at(-1);
+      wrappedToast(came ? `Swapped for ${came.artist} - ${came.title}.` : "Swapped.");
+      renderWrapped();
+    } catch (err) {
+      wrappedToast(String(err));
+      swap.disabled = false;
+      swap.textContent = "Swap";
+    }
+  });
+  tools.append(swap);
+  paint();
+  return tools;
 }
 
 // "Talk it over": a Deep Dive made earlier taken up again: its picks, its
@@ -8034,9 +8467,9 @@ function diveTakeUp(d) {
     turns: [
       ...(d.talk || []),
       { from: "note", text: `Made: ${d.name} · ${d.songs.length} songs` },
-      { from: "dive", text: "How did it turn out? Tell me which songs hit the mark and which missed, and I'll dig deeper from there." },
+      { from: "dive", text: diveTakeUpOpening(d) },
     ],
-    plan: p ? { summary: p.summary || "", source: diveSource, count: p.count || 30, perArtist: p.perArtist || 1 } : null,
+    plan: p ? { summary: p.summary || "", source: diveSource, count: p.count || 30, perArtist: p.perArtist || 1, sound: p.sound || "", measures: !!p.measures } : null,
     waiting: false,
     error: "",
     draft: "",
@@ -8238,8 +8671,10 @@ function diveMade() {
         const date = new Date(d.builtAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
         // (what it was made from; the words, often long, under the mouse)
         const from = d.picks?.length ? `from ${d.picks.join(", ")}` : d.request ? `"${d.request}"` : null;
-        sub.textContent = [d.plan?.smart ? "Smart Radio" : null, `${d.songs.length} songs`, date, from].filter(Boolean).join(" · ");
-        if (d.request) sub.title = d.request;
+        // (fewer than asked for: said so, with why under the mouse)
+        const songs = d.asked && d.songs.length < d.asked ? `${d.songs.length} of ${d.asked} songs` : `${d.songs.length} songs`;
+        sub.textContent = [d.plan?.smart ? "Smart Radio" : null, songs, date, from].filter(Boolean).join(" · ");
+        sub.title = [d.short, d.request].filter(Boolean).join("\n");
         text.append(name, sub);
         top.append(text);
         const talk = document.createElement("button");
@@ -8312,7 +8747,14 @@ function diveMade() {
           // (with tier 3: how close it sounds to the picks, from listening)
           const sound = s.sound != null ? `sounds ${s.sound.toFixed(2)} like your picks` : null;
           why.textContent = [s.inLibrary ? "In your library" : "New to you", s.album, s.why, sound].filter(Boolean).join(" · ");
-          li.append(what, why);
+          const row = document.createElement("div");
+          row.className = "dive-song-row";
+          const words = document.createElement("div");
+          words.className = "dive-song-text";
+          words.append(what, why);
+          row.append(words);
+          if (wrappedSettings?.diveThumbs !== false) row.append(diveSongTools(d, s, li));
+          li.append(row);
           list.append(li);
         }
         top.addEventListener("click", () => {
@@ -10540,16 +10982,30 @@ WRAPPED_PAGES.playlist = async function (entry) {
   wrappedBody.append(wrappedNote("Loading..."));
   let songs;
   let card = null;
-  try {
-    [songs, card] = await Promise.all([
-      invoke("library_playlist_tracks", { handle: entry.handle }),
-      invoke("library_playlists").then((all) => all.find((p) => p.handle === entry.handle) || null).catch(() => null),
-    ]);
-  } catch (err) {
-    if (ticket === wrappedTicket) wrappedFailed(err);
+  let failed = null;
+  [songs, card] = await Promise.all([
+    invoke("library_playlist_tracks", { handle: entry.handle }).catch((err) => {
+      failed = err;
+      return null;
+    }),
+    invoke("library_playlists").then((all) => all.find((p) => p.handle === entry.handle) || null).catch(() => null),
+  ]);
+  if (ticket !== wrappedTicket) return;
+  if (!songs) {
+    // A smart playlist (rules, no list of its own) can't be read the way the others are yet: it plays
+    if (card?.kind !== "smart") return wrappedFailed(failed);
+    wrappedBody.replaceChildren();
+    const actions = document.createElement("div");
+    actions.className = "wrapped-actions";
+    actions.append(
+      wrappedPlayAll("Play", async () => {
+        await invoke("library_play_playlist", { zoneId: zone.zoneId, handle: entry.handle });
+        wrappedToast(`Playing ${name} on ${zone.name}`);
+      }),
+    );
+    wrappedBody.append(actions, wrappedNote("This is a smart playlist: Roon fills it by its rules, and Wrapped can't list its songs yet. It plays from here, and Roon's own Playlists page shows what's in it."));
     return;
   }
-  if (ticket !== wrappedTicket) return;
   const editable = card ? !card.readOnly : true;
   const paint = () => {
     const length = songs.reduce((sum, s) => sum + (s.lengthSeconds || 0), 0);
@@ -10563,6 +11019,35 @@ WRAPPED_PAGES.playlist = async function (entry) {
         wrappedToast(`Playing ${name} on ${zone.name}`);
       }),
     );
+    // Whose it is (while "Only this profile's playlists" is on): Roon's word on who made it, or the
+    // profile it was given to here; "Everyone" shows it to all
+    if (card && wrappedSettings?.ownPlaylistsOnly && profileState.profiles.length > 1) {
+      const whose = document.createElement("label");
+      whose.className = "wrapped-playlist-whose";
+      whose.title = "Which profile sees this playlist while \"Only this profile's playlists\" is on";
+      const pick = document.createElement("select");
+      pick.className = "wrapped-shuffle-select";
+      const made = profileState.profiles.find((p) => p.id === card.profileId);
+      pick.append(new Option(made ? `As Roon has it (${made.name})` : "As Roon has it (everyone)", "roon"));
+      for (const p of profileState.profiles) pick.append(new Option(p.name, p.id));
+      pick.append(new Option("Everyone", ""));
+      const given = wrappedSettings.playlistProfiles?.[playlistKey(card)];
+      pick.value = given == null ? "roon" : given;
+      pick.addEventListener("change", async () => {
+        const all = { ...(wrappedSettings.playlistProfiles || {}) };
+        if (pick.value === "roon") delete all[playlistKey(card)];
+        else all[playlistKey(card)] = pick.value;
+        try {
+          wrappedSettings = await invoke("wrapped_settings_update", { changes: { playlistProfiles: all } });
+          wrappedToast(pick.value === "roon" ? "Back to what Roon says" : pick.value ? `Now ${pick.selectedOptions[0].textContent}'s playlist` : "Now everyone's playlist");
+          if (!wrappedSide.hidden) fillWrappedSide();
+        } catch (err) {
+          wrappedToast(String(err));
+        }
+      });
+      whose.append("Assign to profile ", pick);
+      actions.append(whose);
+    }
     // (delete the playlist: two clicks, then back to where you came from)
     if (editable) {
       const del = wrappedIconButton(TRASH_ICON, "Delete this playlist", async () => {
@@ -10654,13 +11139,167 @@ WRAPPED_PAGES.tags = async function () {
   wrappedBody.replaceChildren();
   wrappedHeading("Tags", `${tags.length.toLocaleString()} tag${tags.length === 1 ? "" : "s"}`);
   if (!tags.length) return wrappedBody.append(wrappedNote("You have no tags in Roon yet."));
-  wrappedBody.append(
-    wrappedGrid(
-      tags.map((t) => ({ title: t.name, sub: t.count != null ? `${t.count.toLocaleString()} item${t.count === 1 ? "" : "s"}` : "", imageKey: t.imageKey, handle: t.handle })),
-      (t) => openWrappedPage({ page: "tag", handle: t.handle, name: t.title }),
-    ),
-  );
+  // The pinned ones first, in the order they were dragged into; each card has a pin in its corner.
+  // As tiles, or as a list (the button in the corner; kept on this PC)
+  let asList = false;
+  try {
+    asList = localStorage.getItem(TAGS_LIST_KEY) === "1";
+  } catch {
+    // (no storage: tiles)
+  }
+  const corner = wrappedCorner(asList ? "Tiles" : "List", () => {
+    asList = !asList;
+    try {
+      localStorage.setItem(TAGS_LIST_KEY, asList ? "1" : "0");
+    } catch {
+      // (it holds for this visit)
+    }
+    corner.querySelector("button").textContent = asList ? "Tiles" : "List";
+    paint();
+  });
+  const holder = document.createElement("div");
+  wrappedBody.append(corner, holder);
+  const togglePin = async (t, pinned) => {
+    const key = tagKey(t);
+    const keys = pinnedTagKeys();
+    if (!(await savePinnedTags(pinned ? keys.filter((k) => k !== key) : [...keys, key]))) return;
+    wrappedToast(pinned ? `Unpinned ${t.name}` : `Pinned ${t.name}`);
+    paint();
+  };
+  const drag = { keys: pinnedTagKeys, save: async (keys) => (await savePinnedTags(keys)) && paint() };
+  const countOf = (t) => (t.count != null ? `${t.count.toLocaleString()} item${t.count === 1 ? "" : "s"}` : "");
+  const rows = (list, pinned) => {
+    const box = document.createElement("div");
+    box.className = "wrapped-tracks";
+    for (const t of list) {
+      const row = document.createElement("div");
+      row.className = "wrapped-track";
+      const art = wrappedArt(t.imageKey, 88, t.name);
+      art.classList.add("small");
+      if (!t.imageKey) {
+        tagPictures(t).then((keys) => {
+          if (keys.length && art.isConnected) {
+            const cover = discoverCover(null, keys, 88, t.name);
+            cover.classList.add("small");
+            art.replaceWith(cover);
+          }
+        });
+      }
+      const text = document.createElement("span");
+      text.className = "wrapped-track-text";
+      const title = document.createElement("span");
+      title.className = "wrapped-track-title link";
+      title.textContent = t.name;
+      title.addEventListener("click", () => openWrappedPage({ page: "tag", handle: t.handle, name: t.name }));
+      const sub = document.createElement("span");
+      sub.className = "wrapped-track-sub";
+      sub.textContent = countOf(t);
+      text.append(title, sub);
+      row.append(art, text, wrappedIconButton(PIN_ICON, pinned ? "Unpin" : "Pin to the top of this page", () => togglePin(t, pinned), `wrapped-pin${pinned ? " on" : ""}`));
+      if (pinned) {
+        pinDraggable(row, tagKey(t), drag);
+        row.title = "Drag to move it among the pinned tags";
+      }
+      box.append(row);
+    }
+    return box;
+  };
+  const card = (t, pinned) => {
+    const wrap = document.createElement("div");
+    wrap.className = "wrapped-card-wrap";
+    const tile = wrappedCard({ title: t.name, sub: t.count != null ? `${t.count.toLocaleString()} item${t.count === 1 ? "" : "s"}` : "", imageKey: t.imageKey }, () =>
+      openWrappedPage({ page: "tag", handle: t.handle, name: t.name }),
+    );
+    wrap.append(tile);
+    // (a picture for it: Roon's own sample covers for the tag, four in a square, in place of the letters)
+    if (!t.imageKey) {
+      tagPictures(t).then((keys) => {
+        if (keys.length && tile.isConnected) tile.querySelector(".wrapped-art")?.replaceWith(discoverCover(null, keys, 400, t.name));
+      });
+    }
+    const pin = document.createElement("button");
+    pin.className = `discover-ask-x wrapped-card-ban wrapped-card-pin${pinned ? " on" : ""}`;
+    pin.innerHTML = PIN_ICON;
+    pin.title = pinned ? "Unpin" : "Pin to the top of this page";
+    pin.addEventListener("click", (event) => {
+      event.stopPropagation();
+      togglePin(t, pinned);
+    });
+    wrap.append(pin);
+    if (pinned) {
+      pinDraggable(wrap, tagKey(t), { grid: true, ...drag });
+      wrap.title = "Drag to move it among the pinned tags";
+    }
+    return wrap;
+  };
+  const grid = (list, pinned) => {
+    if (asList) return rows(list, pinned);
+    const cards = document.createElement("div");
+    cards.className = "wrapped-cards";
+    cards.append(...list.map((t) => card(t, pinned)));
+    return cards;
+  };
+  const paint = () => {
+    if (ticket !== wrappedTicket) return;
+    const keys = pinnedTagKeys();
+    // (two tags can share a name: without Roon's id for them, both go by it)
+    const pinned = tags.filter((t) => keys.includes(tagKey(t))).sort((a, b) => keys.indexOf(tagKey(a)) - keys.indexOf(tagKey(b)));
+    const rest = tags.filter((t) => !keys.includes(tagKey(t)));
+    const at = wrappedBody.scrollTop;
+    holder.replaceChildren();
+    if (pinned.length) {
+      holder.append(wrappedSection("Pinned"), grid(pinned, true));
+      if (rest.length) holder.append(wrappedSection("Your other tags"));
+    }
+    if (rest.length) holder.append(grid(rest, false));
+    wrappedBody.scrollTop = at;
+  };
+  paint();
 };
+
+// A tag's pictures for its tile (Roon's sample covers for it, as image keys): asked for once per tag while
+// Wrapped runs, four tags at a time
+const tagImages = new Map(); // tag key -> a promise of its image keys
+const tagWaiting = [];
+let tagAsking = 0;
+function tagPictures(t) {
+  const key = tagKey(t);
+  if (!tagImages.has(key)) {
+    tagImages.set(
+      key,
+      new Promise((resolve) => {
+        const ask = () => {
+          tagAsking++;
+          invoke("library_tag_images", { handle: t.handle })
+            .catch(() => [])
+            .then((keys) => {
+              tagAsking--;
+              resolve(Array.isArray(keys) ? keys : []);
+              tagWaiting.shift()?.();
+            });
+        };
+        if (tagAsking < 4) ask();
+        else tagWaiting.push(ask);
+      }),
+    );
+  }
+  return tagImages.get(key);
+}
+
+// Pinned tags (Wrapped's settings, `pinnedTags`; the profile in use's own, as the pinned playlists are): they
+// lead the Tags page, in the order they are dragged into. Known by Roon's own id for a tag.
+const TAGS_LIST_KEY = "wrapper.tagsAsList";
+const tagKey = (t) => t.tagId || `name:${t.name}`;
+const pinnedTagKeys = () => (Array.isArray(wrappedSettings?.pinnedTags) ? wrappedSettings.pinnedTags : []);
+async function savePinnedTags(keys) {
+  try {
+    wrappedSettings = await invoke("wrapped_settings_update", { changes: { pinnedTags: keys } });
+    return true;
+  } catch (err) {
+    wrappedToast(String(err));
+    return false;
+  }
+}
 
 // The albums, artists and songs of a list (a tag, Listen Later), each kind
 // its own section; `remove` (optional) puts an X on each
@@ -12814,6 +13453,41 @@ WRAPPED_PAGES.settings = async function () {
     breakRow.append(breakLabel, breakPills);
     hoverTip(breakRow, "Deep Dive's Breakdown button: before anything is asked, it puts into words what your pick is about, or what several picks share beyond their genre. With tier 3 it listens to them first.");
     diveSection.append(breakRow);
+    // Deep Dive's other switches, each Off or On (`fallback`: what it is
+    // until it's set)
+    const diveSwitch = (label, key, tip, fallback = true) => {
+      const isOn = () => (wrappedSettings[key] ?? fallback) === true;
+      const row = document.createElement("div");
+      row.className = "wrapped-setting-row settings-live";
+      const name = document.createElement("span");
+      name.textContent = label;
+      const pills = document.createElement("div");
+      pills.className = "wrapped-tabs small";
+      for (const [value, text] of [
+        [false, "Off"],
+        [true, "On"],
+      ]) {
+        const pill = document.createElement("button");
+        pill.className = `wrapped-tab${isOn() === value ? " selected" : ""}`;
+        pill.textContent = text;
+        pill.addEventListener("click", async () => {
+          if (isOn() === value) return;
+          await save({ [key]: value });
+          for (const other of pills.children) other.classList.toggle("selected", other === pill);
+          row.dispatchEvent(new CustomEvent("switched", { detail: value }));
+        });
+        pills.append(pill);
+      }
+      row.append(name, pills);
+      hoverTip(row, tip);
+      return row;
+    };
+    diveSection.append(
+      diveSwitch("Show what's settled first", "diveSettled", "After a Deeper Dive's or a Breakdown's questions, what the talk settled is shown before the playlist is made, in the words it's made from, for you to check or change. Off: it's made as soon as the questions are done."),
+      diveSwitch("Thumbs and Swap on its songs", "diveThumbs", "On each song of a Deep Dive made: a thumb up for a hit, a thumb down for a miss, which the next one (Talk it over) goes by, and Swap, which takes the song off the playlist and puts the next best spare at its end."),
+      diveSwitch("Top up a short list", "diveTopup", "When fewer songs fit than you asked for, more artists are taken from the ones held in reserve and it's tried again, twice at most. Off: the list is left as short as it came out."),
+      diveSwitch("Look further for new artists", "diveLeads", "For music new to you, artists are also looked for around your picks: the ones Last.fm's listeners share with them, and from MusicBrainz the bands on the same small labels and the other bands of their members. Off: the model's own suggestions and Last.fm's nearest only."),
+    );
     llmBox.append(diveSection);
     llmBox.append(readingSection);
     llmCard.append(...setupFold("llm", onPc && !ollamaState ? null : llmReady, llmBox));
@@ -12843,6 +13517,8 @@ WRAPPED_PAGES.settings = async function () {
       `), trained on Discogs: one knows 400 styles of music, the other which artists a song sounds like. A one-time download of ${soundMb} MB. They're free for non-commercial use (CC BY-NC-SA 4.0), as Toasted is.`,
     );
     soundSection.append(soundTitle, soundAbout);
+    // (the library's sound map, under the models once they're working)
+    let soundMapSection = null;
     if (soundRunning()) {
       // The bar while it downloads, with Stop
       const view = document.createElement("div");
@@ -12873,6 +13549,66 @@ WRAPPED_PAGES.settings = async function () {
         : "No songs heard yet";
       soundSection.append(wrappedNote(`Downloaded and working. ${heard}; this PC hears ${soundState.workers} previews at a time.`, "wrapped-note small"));
       soundSection.append(musicFolderSection());
+      // The library's sound map (soundmap.rs): off until switched on, then
+      // "Hear my library" starts it; it can be stopped and picked up again
+      const mapSection = document.createElement("div");
+      mapSection.className = "llm-section";
+      const mapTitle = document.createElement("div");
+      mapTitle.className = "llm-section-title";
+      mapTitle.textContent = "Your library's sound map";
+      const mapRow = diveSwitch("Sound map", "soundMap", "Hears two songs of every album in your library, once, from their 30-second previews (or your music folder, when the song is there), and keeps how each album sounds (under a kilobyte an album). A Deep Dive from your library then starts from the albums that sound closest to your picks, where otherwise tier 2 goes through your artists by name and has to know each one. An album with no preview anywhere stays unheard; its artist is still offered by name.", false);
+      const mapState = document.createElement("div");
+      mapState.className = "wrapped-setting-row ollama-row";
+      const mapLabel = document.createElement("span");
+      mapLabel.className = "ollama-progress-label";
+      const mapGo = document.createElement("button");
+      mapGo.className = "wrapped-button small";
+      mapState.append(mapLabel, mapGo);
+      const paintMap = (s) => {
+        const on = wrappedSettings.soundMap === true;
+        mapState.hidden = !on;
+        if (!s) {
+          mapLabel.textContent = "Checking...";
+          mapGo.hidden = true;
+          return;
+        }
+        const n = (x) => (x ?? 0).toLocaleString();
+        const none = s.covered - s.heard;
+        const have = `${n(s.covered)} of ${n(s.library)} albums gone through${none > 0 ? ` (${n(none)} with nothing to hear)` : ""}`;
+        // (about how long is left, at the pace so far)
+        const left = (secs) => {
+          const mins = Math.round(secs / 60);
+          return mins >= 90 ? `about ${Math.round(mins / 30) / 2} hours left` : mins >= 2 ? `about ${mins} minutes left` : "about a minute left";
+        };
+        mapLabel.textContent = s.running ? s.note || [`Hearing your library: ${n(s.done)} of ${n(s.total)} albums`, s.leftSecs ? left(s.leftSecs) : null].filter(Boolean).join(", ") : [have, s.note].filter(Boolean).join(". ");
+        mapGo.hidden = false;
+        mapGo.textContent = s.running ? "Stop" : "Hear my library";
+        mapGo.disabled = !s.running && s.covered >= s.library;
+      };
+      mapGo.addEventListener("click", async () => {
+        try {
+          soundMapState = { ...(soundMapState || {}), ...(await invoke("soundmap_scan", { stop: soundMapState?.running ? true : null })) };
+          paintMap(soundMapState);
+        } catch (err) {
+          wrappedToast(String(err));
+        }
+      });
+      mapRow.addEventListener("switched", () => paintMap(soundMapState));
+      soundMapPaint = paintMap;
+      paintMap(soundMapState);
+      invoke("soundmap_status")
+        .then((s) => {
+          soundMapState = s;
+          if (mapSection.isConnected) paintMap(s);
+        })
+        .catch(() => {});
+      mapSection.append(
+        mapTitle,
+        wrappedNote("Hearing a whole library takes about an hour and a half for 4,000 albums and keeps this PC busy meanwhile: that's why it's off until you turn it on. It runs in the background, can be stopped, and picks up where it left off.", "wrapped-note small"),
+        mapRow,
+        mapState,
+      );
+      soundMapSection = mapSection;
     } else {
       if (soundJob?.stage === "error") soundSection.append(wrappedNote(soundJob.error, "wrapped-note small ollama-error"));
       const goRow = document.createElement("div");
@@ -12892,6 +13628,7 @@ WRAPPED_PAGES.settings = async function () {
       soundSection.append(goRow);
     }
     soundBox.append(soundSection);
+    if (soundMapSection) soundBox.append(soundMapSection);
     soundCard.append(...setupFold("sound", soundState ? soundOn : null, soundBox));
     // The on ones from the top together, then one card each
     let i = 0;
@@ -13299,6 +14036,27 @@ WRAPPED_PAGES.settings = async function () {
   }
   cardRow(albumCard, "Roon tags", statusLine("Your Roon tags on the album and on each song, up to two lines a song. The rest are in the song's menu (click the song)"), tagsRow, true);
 
+  // Playlists: only the profile in use's own (off unless switched on)
+  const ownListsCard = card("Playlists", "Which of Roon's playlists Wrapped shows.");
+  const ownRow = document.createElement("div");
+  ownRow.className = "wrapped-tabs small";
+  for (const [value, label] of [
+    [false, "Off"],
+    [true, "On"],
+  ]) {
+    const pill = document.createElement("button");
+    pill.className = `wrapped-tab${!!wrappedSettings.ownPlaylistsOnly === value ? " selected" : ""}`;
+    pill.textContent = label;
+    pill.addEventListener("click", async () => {
+      if (!!wrappedSettings.ownPlaylistsOnly === value) return;
+      await save({ ownPlaylistsOnly: value });
+      for (const other of ownRow.children) other.classList.toggle("selected", other === pill);
+      if (!wrappedSide.hidden) fillWrappedSide();
+    });
+    ownRow.append(pill);
+  }
+  cardRow(ownListsCard, "Only this profile's playlists", statusLine("Shows the playlists the profile in use made (as Roon has it) and the ones nobody made, and hides the other profiles'. A playlist's own page then has Assign to profile, to give it to someone else or to everyone"), ownRow, true);
+
   // Colors: Wrapped's own, or the playing album's (Toasted's setting,
   // shared with the Toaster)
   const toastedNow = await invoke("get_settings").catch(() => ({}));
@@ -13662,6 +14420,20 @@ WRAPPED_PAGES.settings = async function () {
       ],
       !!toastedNow.playerLinksWrapped,
       (on) => ({ playerLinksWrapped: on }),
+    ),
+  );
+  // (the album art as a link too: on unless switched off)
+  cardRow(
+    linksCard,
+    "Album art",
+    statusLine("A click on the album art in Now Playing opens the playing album too"),
+    toastedPills(
+      [
+        [false, "Off"],
+        [true, "On"],
+      ],
+      toastedNow.artOpensAlbum !== false,
+      (on) => ({ artOpensAlbum: on }),
     ),
   );
   invoke("library_status").then(paintLink).catch(() => {});
@@ -15321,6 +16093,16 @@ function showWrappedSettingsPage(name) {
 let soundState = null;
 let soundJob = null;
 let soundView = null;
+// The library's sound map as Settings last heard of it, and the row that
+// shows it there (its paint), while Settings is open
+let soundMapState = null;
+let soundMapPaint = null;
+listen("soundmap", (event) => {
+  soundMapState = event.payload;
+  try {
+    soundMapPaint?.(soundMapState);
+  } catch {}
+});
 const soundRunning = () => !!(soundJob && ["download", "check"].includes(soundJob.stage));
 
 function fetchSoundState() {

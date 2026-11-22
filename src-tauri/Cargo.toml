@@ -73,10 +73,15 @@ windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dw
 # Local copies of two Roon libraries with fixes: roon-api in vendor/roon-api
 # (shuffle/repeat/Roon Radio changes, queue, Core address changes) and
 # roon-sood in vendor/roon-sood (no flashing console window on Windows).
+# And of tao, the window library under Tauri, in vendor/tao: the published
+# one counts the users of its event loop without a guard against two threads
+# counting at once, which could free it under the running app (a rare crash:
+# Toasted closing by itself).
 # See VENDORED.md in each folder.
 [patch.crates-io]
 roon-api = { path = "vendor/roon-api" }
 roon-sood = { path = "vendor/roon-sood" }
+tao = { path = "vendor/tao" }
 
 # The dependencies built optimized in dev builds too: tier 3's models (tract)
 # run far too slowly unoptimized. The app's own code still builds quickly.

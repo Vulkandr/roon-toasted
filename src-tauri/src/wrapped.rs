@@ -253,6 +253,22 @@ pub struct WrappedSettings {
     /// Deep Dive's Breakdown button (what your picks are about, in words,
     /// before the talk); on by default.
     pub dive_breakdown: bool,
+    /// Deep Dive: a thumb up, a thumb down and Swap on each song of a made
+    /// list (the next try goes by them); on by default.
+    pub dive_thumbs: bool,
+    /// Deep Dive: what the talk settled is shown, to check or change,
+    /// before the playlist is made; on by default.
+    pub dive_settled: bool,
+    /// Deep Dive: a list that comes out short is topped up from the
+    /// artists held in reserve; on by default.
+    pub dive_topup: bool,
+    /// Deep Dive: artists new to you are also looked for around your picks
+    /// (leads.rs: Last.fm's neighbours, and from MusicBrainz the bands on
+    /// their labels and their members' other bands); on by default.
+    pub dive_leads: bool,
+    /// Tier 3's map of the library (soundmap.rs): each album heard once in
+    /// the background; off by default.
+    pub sound_map: bool,
     /// How big Wrapped's pages are (the top bar, side menu and player stay
     /// Roon's size): a percent ("90", "100", "110", "125", "150") or "auto",
     /// scaled with the window's width.
@@ -271,6 +287,18 @@ pub struct WrappedSettings {
     pub pinned_playlists: Vec<String>,
     /// Each profile's pinned playlists, by profile id.
     pub pinned_by_profile: HashMap<String, Vec<String>>,
+    /// Roon tags pinned to the top of the Tags page, in the order the user dragged them into: Roon's
+    /// durable tag ids (hex), or "name:<name>" for one without an id. The profile in use's own, as the
+    /// pinned playlists are: as `load` gives it, this is `pinned_tags_by_profile`'s list for it.
+    pub pinned_tags: Vec<String>,
+    /// Each profile's pinned tags, by profile id.
+    pub pinned_tags_by_profile: HashMap<String, Vec<String>>,
+    /// Only the playlists of the profile in use show (the Playlists page, the side menu, Add to
+    /// Playlist): the ones Roon says it made, and the ones with no maker. Off by default.
+    pub own_playlists_only: bool,
+    /// Playlists given to a profile by hand, over what Roon says: playlist key (Roon's id for it, hex,
+    /// or "name:<name>") to a profile id, or to "" for everyone.
+    pub playlist_profiles: HashMap<String, String>,
     /// The order of the Playlists page's sections: "discover", "wrapped" and "other".
     pub playlist_sections: Vec<String>,
     /// Whose genres the Genres page shows: "wrapped" (Wrapped's own tags)
@@ -331,12 +359,21 @@ impl Default for WrappedSettings {
             ollama_manual: false,
             dive_model: String::new(),
             dive_breakdown: true,
+            dive_thumbs: true,
+            dive_settled: true,
+            dive_topup: true,
+            dive_leads: true,
+            sound_map: false,
             page_size: "100".into(),
             side_menu: "roon".into(),
             live_albums: false,
             track_tags: true,
             pinned_playlists: Vec::new(),
             pinned_by_profile: HashMap::new(),
+            pinned_tags: Vec::new(),
+            pinned_tags_by_profile: HashMap::new(),
+            own_playlists_only: false,
+            playlist_profiles: HashMap::new(),
             playlist_sections: vec!["discover".into(), "wrapped".into(), "other".into()],
             genres: "wrapped".into(),
             profile_general: HashMap::new(),
@@ -427,6 +464,7 @@ impl WrappedSettings {
         // the Core is reached too)
         if let Some(id) = self.history_profile.clone() {
             self.pinned_playlists = self.pinned_by_profile.get(&id).cloned().unwrap_or_default();
+            self.pinned_tags = self.pinned_tags_by_profile.get(&id).cloned().unwrap_or_default();
             self.lastfm_user = self.lastfm_of(&id);
             self.discover_here = self.discover_on(&id);
             self.rescan_here = self.rescan_profiles.get(&id).copied().unwrap_or(true);
@@ -502,7 +540,7 @@ pub fn wrapped_settings_update(app: AppHandle, changes: serde_json::Value, share
     let mut value = serde_json::to_value(&saved).map_err(|e| e.to_string())?;
     let fields = value.as_object_mut().expect("settings serialize to an object");
     for (name, new) in changes {
-        if ["pinnedByProfile", "profileGeneral", "sharedGeneral", "historyProfile", "lastfmUsers", "lastfmRoon", "profileNames", "firstProfile", "discoverProfiles", "discoverHere", "rescanProfiles", "rescanHere", "rescannedAt"].contains(&name.as_str()) {
+        if ["pinnedByProfile", "pinnedTagsByProfile", "profileGeneral", "sharedGeneral", "historyProfile", "lastfmUsers", "lastfmRoon", "profileNames", "firstProfile", "discoverProfiles", "discoverHere", "rescanProfiles", "rescanHere", "rescannedAt"].contains(&name.as_str()) {
             return Err(format!("{name} isn't changed directly."));
         }
         if !fields.contains_key(name) {
@@ -511,6 +549,13 @@ pub fn wrapped_settings_update(app: AppHandle, changes: serde_json::Value, share
         // (pinned playlists are the profile in use's own)
         if let ("pinnedPlaylists", Some(id)) = (name.as_str(), &saved.history_profile) {
             if let Some(all) = fields.get_mut("pinnedByProfile").and_then(|all| all.as_object_mut()) {
+                all.insert(id.clone(), new.clone());
+            }
+            continue;
+        }
+        // (and so are the pinned tags)
+        if let ("pinnedTags", Some(id)) = (name.as_str(), &saved.history_profile) {
+            if let Some(all) = fields.get_mut("pinnedTagsByProfile").and_then(|all| all.as_object_mut()) {
                 all.insert(id.clone(), new.clone());
             }
             continue;

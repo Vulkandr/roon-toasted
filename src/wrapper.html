@@ -248,6 +248,11 @@
                 <div id="wrapped-piece-dive" class="wrapped-piece-rate wrapped-piece-dive" hidden>
                   <div class="wrapped-piece-why"></div>
                 </div>
+                <!-- "Playing from": the playlist the playing was started from
+                     in Toasted (wrapper.js, renderFromPiece) -->
+                <div id="wrapped-piece-from" class="wrapped-piece-rate wrapped-piece-dive" hidden>
+                  <div class="wrapped-piece-why"></div>
+                </div>
               </div>
             </div>
           </div>
@@ -382,6 +387,7 @@
                 <label class="editor-check" title="Show the playing song's genres in the Wrapped piece (Wrapped's own or Roon's, as set in Wrapped's Settings under General)"><input id="editor-wrapped-genres" type="checkbox" /> Genres</label>
                 <label class="editor-check" title="Show the tags you've put on the playing song or its album in Roon (needs Hearts &amp; Library)"><input id="editor-wrapped-tags" type="checkbox" /> Tags</label>
                 <label id="editor-wrapped-titles-label" class="editor-check" title="A small &quot;Genres&quot; and &quot;Tags&quot; over each line"><input id="editor-wrapped-titles" type="checkbox" /> Titles</label>
+                <label class="editor-check" title="While a playlist you started in Toasted is playing, &quot;Playing from&quot; and its name show under the buttons"><input id="editor-wrapped-from" type="checkbox" /> Playing from</label>
               </div>
               <div id="editor-play" class="editor-group" hidden>
                 <span class="editor-label">Play button</span>
@@ -590,6 +596,8 @@
       <!-- Queue panel: slides over the right side of Roon (wrapper.js tells
            wrapper.rs to keep this part of the window) -->
       <aside id="queue-panel" class="queue-panel" hidden>
+        <!-- Its left edge, dragged to make the panel wider or narrower (wrapper.js) -->
+        <div id="queue-grip" class="queue-grip" title="Drag to change the queue's width; double-click for the usual width"></div>
         <div class="queue-head">
           <div class="queue-heading">
             <div class="queue-title">Queue</div>

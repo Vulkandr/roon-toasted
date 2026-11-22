@@ -32,7 +32,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use roon_library::{LibraryClient, TrackFile};
 
-use crate::audio::{Heard, Models, ARTIST_DIMS, STYLES};
+use crate::audio::{Heard, Measures, Models, ARTIST_DIMS, STYLES};
 use crate::discover::fold;
 use crate::dive::DivePick;
 use crate::library::Library;
@@ -84,6 +84,10 @@ const MOST_FILE_BYTES: u64 = 700_000_000;
 /// Albums looked for in other copies at most, in one go (see `twins`).
 const TWIN_ALBUMS: usize = 16;
 const USER_AGENT: &str = concat!("RoonToasted/", env!("CARGO_PKG_VERSION"), " (https://github.com/Vulkandr/roon-toasted)");
+/// Previews are fetched this far apart at least (see `preview_bytes`), and
+/// one is asked for this many times before it's given up for now.
+const PREVIEW_EVERY: Duration = Duration::from_millis(200);
+const PREVIEW_TRIES: usize = 5;
 const STOPPED: &str = "Stopped.";
 const NOT_SET_UP: &str = "Tier 3 isn't set up: its models download from Wrapped's Settings.";
 
@@ -108,6 +112,15 @@ struct Kept {
     /// through for a file of it and had none (looked through again after
     /// RETRY_MS; 0: not yet).
     looked: i64,
+    /// What was measured in it (audio.rs `Measures`): how much happens a
+    /// second, its share of bass, where its sound sits (Hz) and how much
+    /// it swells and drops (dB). A song heard before these were taken has
+    /// none (`measured` false) until it's heard again.
+    measured: bool,
+    pace: f32,
+    bass: f32,
+    bright: f32,
+    swing: f32,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -126,6 +139,8 @@ pub struct Print {
     /// How much it sounds like each of the 400 styles (0 to 1).
     pub styles: Vec<f32>,
     pub from: String,
+    /// Its pace, bass, brightness and swing, when they were taken.
+    pub measures: Option<Measures>,
 }
 
 impl Print {
@@ -211,12 +226,37 @@ fn album_key(song: &Song) -> String {
     format!("{}|{}", fold(&song.artist), fold(&song.album))
 }
 
-fn pack(heard: &Heard, from: String) -> Kept {
+fn pack(heard: &Heard, measures: Option<Measures>, from: String) -> Kept {
     let most = heard.artist.iter().fold(0f32, |m, v| m.max(v.abs())).max(1e-9);
     let scale = most / 127.0;
     let artist: Vec<u8> = heard.artist.iter().map(|v| (v / scale).round().clamp(-127.0, 127.0) as i8 as u8).collect();
     let styles: Vec<u8> = heard.styles.iter().map(|v| (v.clamp(0.0, 1.0).sqrt() * 255.0).round() as u8).collect();
-    Kept { artist: B64.encode(artist), scale, styles: B64.encode(styles), from, missing: false, at: now_ms(), looked: 0 }
+    let m = measures.unwrap_or_default();
+    Kept {
+        artist: B64.encode(artist),
+        scale,
+        styles: B64.encode(styles),
+        from,
+        missing: false,
+        at: now_ms(),
+        looked: 0,
+        measured: measures.is_some(),
+        pace: m.pace,
+        bass: m.bass,
+        bright: m.bright,
+        swing: m.swing,
+    }
+}
+
+/// How `Sound::prints_how` goes about it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Hearing {
+    /// A song heard before its measures were taken is heard again (for a
+    /// request that turns on pace, bass, brightness or dynamics).
+    pub measures: bool,
+    /// Nothing is kept: the prints are the caller's only (the sound map's
+    /// scan, which keeps an album's sound, not its songs').
+    pub passing: bool,
 }
 
 fn unpack(kept: &Kept) -> Option<Print> {
@@ -229,7 +269,8 @@ fn unpack(kept: &Kept) -> Option<Print> {
     artist.iter_mut().for_each(|v| *v /= length);
     let styles = B64.decode(&kept.styles).ok().filter(|s| s.len() == STYLES)?;
     let styles = styles.iter().map(|b| (*b as f32 / 255.0).powi(2)).collect();
-    Some(Print { artist, styles, from: kept.from.clone() })
+    let measures = kept.measured.then_some(Measures { pace: kept.pace, bass: kept.bass, bright: kept.bright, swing: kept.swing });
+    Some(Print { artist, styles, from: kept.from.clone(), measures })
 }
 
 /// Where a song's preview is.
@@ -363,6 +404,10 @@ pub struct Sound {
     /// One gate per service: Deezer, Apple.
     deezer: tokio::sync::Mutex<Option<Instant>>,
     itunes: tokio::sync::Mutex<Option<Instant>>,
+    /// The previews' own gate (their downloads, PREVIEW_EVERY apart), and
+    /// until when all of them wait after the server said "too many".
+    previews: tokio::sync::Mutex<Option<Instant>>,
+    pause: Mutex<Option<Instant>>,
     /// Groups of songs heard at once (each takes about 150 MB and a core
     /// while it runs).
     ears: Arc<tokio::sync::Semaphore>,
@@ -382,6 +427,8 @@ impl Default for Sound {
             prints: Mutex::new(None),
             deezer: tokio::sync::Mutex::new(None),
             itunes: tokio::sync::Mutex::new(None),
+            previews: tokio::sync::Mutex::new(None),
+            pause: Mutex::new(None),
             ears: Arc::new(tokio::sync::Semaphore::new(workers)),
             workers,
             files: Arc::new(tokio::sync::Semaphore::new(FILES_AT_ONCE)),
@@ -489,6 +536,39 @@ impl Sound {
             }
         }
         *last = Some(Instant::now());
+    }
+
+    /// A preview's bytes. Deezer's preview server answers "too many
+    /// requests" (429) when previews are fetched in bursts: a build that
+    /// heard 447 songs lost 68 of them to it. So they start PREVIEW_EVERY
+    /// apart, and when it says so all of them wait (as long as it asks, else
+    /// a few seconds, longer each time) and the preview is asked for again,
+    /// PREVIEW_TRIES times at most.
+    async fn preview_bytes(&self, client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+        for attempt in 0..PREVIEW_TRIES {
+            let wait = self.pause.lock().unwrap().and_then(|until| until.checked_duration_since(Instant::now()));
+            if let Some(wait) = wait {
+                tokio::time::sleep(wait).await;
+            }
+            Self::turn(&self.previews, PREVIEW_EVERY).await;
+            let response = client.get(url).send().await.map_err(|e| e.to_string())?;
+            if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                let asked = response.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
+                let secs = asked.unwrap_or(4 + 4 * attempt as u64).clamp(1, 30);
+                let until = Instant::now() + Duration::from_secs(secs);
+                let mut pause = self.pause.lock().unwrap();
+                if pause.is_none_or(|p| p < until) {
+                    // (once for each wait, not for every preview held up)
+                    if pause.is_none_or(|p| p < Instant::now()) {
+                        println!("[sound] the preview server says too many requests: previews wait {secs} s");
+                    }
+                    *pause = Some(until);
+                }
+                continue;
+            }
+            return response.error_for_status().map_err(|e| e.to_string())?.bytes().await.map(|b| b.to_vec()).map_err(|e| e.to_string());
+        }
+        Err("the preview server kept saying too many requests".into())
     }
 
     /// One call to Deezer's API (50 calls in 5 s at most: one every 120 ms
@@ -610,6 +690,11 @@ impl Sound {
     /// batches (four previews, or two of your files), `workers` groups at
     /// once. `tick(done, total)` as the new ones come.
     pub async fn prints(&self, app: &AppHandle, songs: &[Song], tick: &(dyn Fn(usize, usize) + Send + Sync)) -> Result<Vec<Option<Print>>, String> {
+        self.prints_how(app, songs, Hearing::default(), tick).await
+    }
+
+    /// `prints`, with a say in how (see `Hearing`).
+    pub async fn prints_how(&self, app: &AppHandle, songs: &[Song], how: Hearing, tick: &(dyn Fn(usize, usize) + Send + Sync)) -> Result<Vec<Option<Print>>, String> {
         if !Sound::ready(app) {
             return Err(NOT_SET_UP.into());
         }
@@ -630,6 +715,7 @@ impl Sound {
                 continue;
             }
             match self.kept(app, &k) {
+                Some(kept) if how.measures && !kept.missing && !kept.measured => wanted.push((k, s.clone())),
                 Some(kept) if !kept.missing && own_file(&kept.from) => {}
                 Some(kept) if !kept.missing || now - kept.at < RETRY_MS => {
                     if s.handle.is_some() {
@@ -672,9 +758,13 @@ impl Sound {
         let total = jobs.len();
         tick(0, total);
         if total == 0 {
-            self.mark_looked(app, &looked, now);
+            if !how.passing {
+                self.mark_looked(app, &looked, now);
+            }
             return Ok(songs.iter().map(|s| self.print_kept(app, &s.artist, &s.title)).collect());
         }
+        // (heard in passing: held here, not kept)
+        let mut passing: HashMap<String, Kept> = HashMap::new();
         let models = self.models(app).await?;
         let client = http()?;
         let core = core_http()?;
@@ -705,22 +795,34 @@ impl Sound {
                     None => Vec::new(),
                 }
             });
-            // (a song heard from a preview keeps when it was last looked for
-            // on disk)
-            self.with_prints(app, |p| {
-                for (k, mut new) in kept {
-                    if let Some(old) = p.songs.get(&k) {
-                        new.looked = old.looked;
+            if how.passing {
+                passing.extend(kept);
+            } else {
+                // (a song heard from a preview keeps when it was last looked
+                // for on disk)
+                self.with_prints(app, |p| {
+                    for (k, mut new) in kept {
+                        if let Some(old) = p.songs.get(&k) {
+                            new.looked = old.looked;
+                        }
+                        p.songs.insert(k, new);
                     }
-                    p.songs.insert(k, new);
-                }
-            });
-            self.save(app);
+                });
+                self.save(app);
+            }
             fetched = next;
         }
-        self.mark_looked(app, &looked, now);
+        if !how.passing {
+            self.mark_looked(app, &looked, now);
+        }
         self.touch();
-        Ok(songs.iter().map(|s| self.print_kept(app, &s.artist, &s.title)).collect())
+        Ok(songs
+            .iter()
+            .map(|s| match passing.get(&key(&s.artist, &s.title)) {
+                Some(kept) => (!kept.missing).then(|| unpack(kept)).flatten(),
+                None => self.print_kept(app, &s.artist, &s.title),
+            })
+            .collect())
     }
 
     /// Notes that the songs' albums' other copies were looked through just
@@ -851,14 +953,17 @@ impl Sound {
                     froms.push(r.from);
                     patches.push(r.patches);
                 }
-                let heard = tauri::async_runtime::spawn_blocking(move || models.hear_many(&patches))
-                    .await
-                    .unwrap_or_else(|e| keys.iter().map(|_| Err(e.to_string())).collect());
+                let heard = tauri::async_runtime::spawn_blocking(move || {
+                    let measured: Vec<Option<Measures>> = patches.iter().map(crate::audio::measures).collect();
+                    models.hear_many(&patches).into_iter().zip(measured).collect::<Vec<_>>()
+                })
+                .await
+                .unwrap_or_else(|e| keys.iter().map(|_| (Err(e.to_string()), None)).collect());
                 keys.into_iter()
                     .zip(froms)
                     .zip(heard)
-                    .map(|((k, from), heard)| match heard {
-                        Ok(heard) => (k, pack(&heard, from)),
+                    .map(|((k, from), (heard, measured))| match heard {
+                        Ok(heard) => (k, pack(&heard, measured, from)),
                         Err(e) => {
                             println!("[sound] {k}: couldn't hear {from} ({e})");
                             (k, Kept { missing: true, from, at: now_ms(), ..Default::default() })
@@ -1156,14 +1261,8 @@ async fn fetch_one(app: &AppHandle, client: &reqwest::Client, core: &reqwest::Cl
             return Fetched::Unreached;
         }
     };
-    let bytes = match client.get(&preview.url).send().await.and_then(|r| r.error_for_status()) {
-        Ok(r) => match r.bytes().await {
-            Ok(b) => b.to_vec(),
-            Err(e) => {
-                println!("[sound] {} - {}: the preview didn't come ({e})", song.artist, song.title);
-                return Fetched::Unreached;
-            }
-        },
+    let bytes = match sound.preview_bytes(client, &preview.url).await {
+        Ok(bytes) => bytes,
         Err(e) => {
             println!("[sound] {} - {}: the preview didn't come ({e})", song.artist, song.title);
             return Fetched::Unreached;
@@ -1527,10 +1626,15 @@ mod tests {
         artist.iter_mut().for_each(|v| *v /= length);
         let styles: Vec<f32> = (0..STYLES).map(|i| (i as f32 / STYLES as f32).powi(3)).collect();
         let heard = Heard { artist: artist.clone(), styles: styles.clone() };
-        let kept = pack(&heard, "deezer:1".into());
+        let measured = Measures { pace: 6.5, bass: 0.2, bright: 1800.0, swing: 3.0 };
+        let kept = pack(&heard, Some(measured), "deezer:1".into());
         assert!(kept.artist.len() + kept.styles.len() < 1300);
         let back = unpack(&kept).unwrap();
-        let original = Print { artist, styles: styles.clone(), from: String::new() };
+        // (its measures come back as they were; a song heard before they
+        // were taken has none)
+        assert_eq!(back.measures, Some(measured));
+        assert!(unpack(&pack(&heard, None, "deezer:1".into())).unwrap().measures.is_none());
+        let original = Print { artist, styles: styles.clone(), from: String::new(), measures: None };
         assert!(back.closeness(&original) > 0.999);
         for (a, b) in back.styles.iter().zip(&styles) {
             assert!((a - b).abs() < 0.01, "{a} {b}");

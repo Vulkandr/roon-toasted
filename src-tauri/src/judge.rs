@@ -520,10 +520,47 @@ pub async fn suggest(llm: &Llm, seeds: &[SeedLine], favorites: &[String], skip: 
     parse_suggestions(&text)
 }
 
+/// The JSON object in an answer, from its first brace on. A model sometimes
+/// answers in pieces, one object after another (each album's songs in an
+/// object of its own, or its answer begun again): the pieces are taken as
+/// one, their lists joined. Before, everything from the first brace to the
+/// last had to be one object, so such an answer was "bad JSON" and all of
+/// it was lost (a build's song choice on four albums, once).
 fn json_in(text: &str) -> Result<serde_json::Value, String> {
     let start = text.find('{').ok_or_else(|| format!("no JSON in the answer: {}", clip(text, 200)))?;
-    let end = text.rfind('}').ok_or_else(|| format!("no JSON in the answer: {}", clip(text, 200)))?;
-    serde_json::from_str(&text[start..=end]).map_err(|e| format!("bad JSON in the answer ({e}): {}", clip(&text[start..=end], 200)))
+    let mut rest = &text[start..];
+    let mut pieces: Vec<serde_json::Value> = Vec::new();
+    loop {
+        let mut stream = serde_json::Deserializer::from_str(rest).into_iter::<serde_json::Value>();
+        match stream.next() {
+            Some(Ok(value)) if value.is_object() => {
+                rest = &rest[stream.byte_offset()..];
+                pieces.push(value);
+            }
+            Some(Err(e)) if pieces.is_empty() => return Err(format!("bad JSON in the answer ({e}): {}", clip(rest, 200))),
+            _ => break,
+        }
+        // (on to the next object, past a line break, a comma or a few words)
+        match rest.find('{') {
+            Some(at) => rest = &rest[at..],
+            None => break,
+        }
+    }
+    let mut pieces = pieces.into_iter();
+    let mut whole = pieces.next().ok_or_else(|| format!("no JSON in the answer: {}", clip(text, 200)))?;
+    for piece in pieces {
+        let (Some(into), serde_json::Value::Object(more)) = (whole.as_object_mut(), piece) else { continue };
+        for (key, value) in more {
+            match (into.get_mut(&key), value) {
+                (Some(serde_json::Value::Array(have)), serde_json::Value::Array(new)) => have.extend(new),
+                (None, value) => {
+                    into.insert(key, value);
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(whole)
 }
 
 fn parse_suggestions(text: &str) -> Result<Vec<Suggestion>, String> {
@@ -664,9 +701,16 @@ pub struct DiveReply {
     pub summary: String,
     pub count: usize,
     pub per_artist: usize,
+    /// How the playlist should sit against the picks, for tier 3: "close"
+    /// (the sound of the picks themselves), "related" (they're where it
+    /// starts) or "apart" (something they don't sound like, or no picks).
+    pub sound: String,
+    /// What they want turns on what can be measured in a song (its pace,
+    /// bass, brightness, how much it swells and drops).
+    pub measures: bool,
 }
 
-const DIVE_CHAT: &str = "You help one listener make a playlist from what they picked (songs, albums or artists, described below) and what they asked for. Before it's made, you talk it over with them, the way a friend behind a record store counter would: ask one short question at a time about what would most change which songs belong (which part of the sound matters most, how far from the picks it may stray, an era, the mood, how strict to be). Where the songs come from (their own library, music new to them, or both) is already set on the page (WHERE FROM below): never ask about it, and don't offer to change it. If they ask you something (what you meant, a word, a band), answer briefly and plainly, then carry on with a question if one is still needed. Never ask what they've already told you, and ask only what you really need (HOW MANY QUESTIONS below says how many). Talk plainly, for a listener who may not know genre names: describe the music in everyday words (fast or slow, heavy or gentle, screamed or sung, raw or polished, dark or upbeat), and when a genre name helps, say in a few words what it sounds like. If they use genre names themselves, you can too. Keep each message short. When there's a last try (THE LAST TRY below), they've heard it and will tell you which songs hit the mark and which missed: work out what the hits share (the sound, the era, the pace) and what the misses got wrong, ask only if that's unclear, and put it in the summary, naming the hits and the misses. When you know enough, or they say to go ahead, set done to true and say in a sentence or two what you'll make. With every answer, fill in what's settled so far: summary (everything they want, for whoever picks the songs: what to match, what to avoid, how strict; here exact genre and style names help), count (how many songs: 30 until they say, 10 to 60), per_artist (songs by any one artist: 1 until they say, at most 3). Answer with JSON only, no prose around it: {\"count\": number, \"done\": true or false, \"per_artist\": number, \"say\": \"what you say to them\", \"summary\": \"...\"}";
+const DIVE_CHAT: &str = "You help one listener make a playlist from what they picked (songs, albums or artists, described below) and what they asked for. Before it's made, you talk it over with them, the way a friend behind a record store counter would: ask one short question at a time about what would most change which songs belong (which part of the sound matters most, how far from the picks it may stray, an era, the mood, how strict to be). Where the songs come from (their own library, music new to them, or both) is already set on the page (WHERE FROM below): never ask about it, and don't offer to change it. If they ask you something (what you meant, a word, a band), answer briefly and plainly, then carry on with a question if one is still needed. Never ask what they've already told you, and ask only what you really need (HOW MANY QUESTIONS below says how many). Talk plainly, for a listener who may not know genre names: describe the music in everyday words (fast or slow, heavy or gentle, screamed or sung, raw or polished, dark or upbeat), and when a genre name helps, say in a few words what it sounds like. If they use genre names themselves, you can too. Keep each message short. When there's a last try (THE LAST TRY below), they've heard it and will tell you which songs hit the mark and which missed (the ones they marked themselves are flagged in it, \"[a hit]\" and \"[a miss]\", and the misses they swapped out are listed after it: take those as said, and don't ask which songs they liked when the marks already tell you): work out what the hits share (the sound, the era, the pace) and what the misses got wrong, ask only if that's unclear, and put it in the summary, naming the hits and the misses. When you know enough, or they say to go ahead, set done to true and say in a sentence or two what you'll make. With every answer, fill in what's settled so far: summary (everything they want, for whoever picks the songs: what to match, what to avoid, how strict; here exact genre and style names help), count (how many songs: 30 until they say, 10 to 60), per_artist (songs by any one artist: 1 until they say, at most 3), sound (how the playlist should sit against their picks, for the model that listens to every candidate: \"close\" when they want the sound of the picks themselves; \"related\" when the picks are where it starts but it should go somewhere from there, heavier, older, calmer; \"apart\" when they ask for something the picks don't sound like, or there are no picks) and measures (true when what they want turns on things that can be measured in a song: how fast it is, how much bass it has, how bright or harsh it sounds, how much it swells and drops; else false). Answer with JSON only, no prose around it: {\"count\": number, \"done\": true or false, \"measures\": true or false, \"per_artist\": number, \"say\": \"what you say to them\", \"sound\": \"close\", \"related\" or \"apart\", \"summary\": \"...\"}";
 
 fn dive_chat_shape() -> serde_json::Value {
     serde_json::json!({
@@ -674,11 +718,13 @@ fn dive_chat_shape() -> serde_json::Value {
         "properties": {
             "count": { "type": "integer" },
             "done": { "type": "boolean" },
+            "measures": { "type": "boolean" },
             "per_artist": { "type": "integer" },
             "say": { "type": "string" },
+            "sound": { "type": "string", "enum": ["close", "related", "apart"] },
             "summary": { "type": "string" },
         },
-        "required": ["count", "done", "per_artist", "say", "summary"],
+        "required": ["count", "done", "measures", "per_artist", "say", "sound", "summary"],
     })
 }
 
@@ -743,47 +789,87 @@ fn parse_dive_reply(text: &str) -> Result<DiveReply, String> {
         summary: v["summary"].as_str().unwrap_or("").trim().to_string(),
         count: number("count").unwrap_or(30).clamp(10, 60),
         per_artist: number("per_artist").unwrap_or(1).clamp(1, 3),
+        sound: match v["sound"].as_str().map(|s| s.trim().to_lowercase()).as_deref() {
+            Some("close") => "close".into(),
+            Some("apart") => "apart".into(),
+            _ => "related".into(),
+        },
+        measures: v["measures"].as_bool().unwrap_or_else(|| v["measures"].as_str().is_some_and(|s| s.trim().eq_ignore_ascii_case("true"))),
     })
 }
 
-const DIVE_LIBRARY: &str = "You build one listener's playlist from their own music library. From the numbered artists below (all in their library), choose the ones whose music can answer what they asked for, best first: judge by what you know of each artist's albums and sound (style, era, heaviness, vocals, production), not by shared fans or broad labels, and leave out artists you don't know. Answer with JSON only, no prose around it: {\"artists\": [the chosen artists' numbers]}";
+const DIVE_LIBRARY: &str = "You build one listener's playlist from their own music library. From the numbered artists below (all in their library), choose the ones whose music can answer what they asked for, best first, and give each a fit from 1 to 5 (5: answers it squarely; 3: parts of their catalog do; 1: a stretch): judge by what you know of each artist's albums and sound (style, era, heaviness, vocals, production), not by shared fans or broad labels, and leave out artists you don't know. When the list is said to be the artists whose albums sound closest to their picks, a model has listened to their library and ranked it, closest first: that order is evidence of the sound, though not of everything they asked for. Answer with JSON only, no prose around it: {\"artists\": [{\"fit\": 1 to 5, \"n\": the artist's number}]}";
 
-fn numbers_shape(key: &str) -> serde_json::Value {
+fn dive_library_shape() -> serde_json::Value {
     serde_json::json!({
         "type": "object",
-        "properties": { key: { "type": "array", "items": { "type": "integer" } } },
-        "required": [key],
+        "properties": {
+            "artists": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": { "fit": { "type": "integer" }, "n": { "type": "integer" } },
+                    "required": ["fit", "n"],
+                },
+            },
+        },
+        "required": ["artists"],
     })
 }
 
 /// The library artists (indices into `names`) that can answer the brief,
-/// best first, at most `want`.
-pub async fn dive_library_artists(llm: &Llm, brief: &str, names: &[String], want: usize) -> Result<Vec<usize>, String> {
-    let mut user = format!("{brief}\nTHEIR LIBRARY'S ARTISTS:\n");
+/// best first, each with its fit (1 to 5), at most `want`. `by_sound`: the
+/// names are the ones tier 3 found closest to the picks, closest first.
+pub async fn dive_library_artists(llm: &Llm, brief: &str, names: &[String], want: usize, by_sound: bool) -> Result<Vec<(usize, u8)>, String> {
+    let mut user = format!(
+        "{brief}\n{}\n",
+        if by_sound { "THE ARTISTS IN THEIR LIBRARY WHOSE ALBUMS SOUND CLOSEST TO THEIR PICKS (closest first):" } else { "THEIR LIBRARY'S ARTISTS:" }
+    );
     for (n, name) in names.iter().enumerate() {
         user.push_str(&format!("{}. {name}\n", n + 1));
     }
     user.push_str(&format!("\nAt most {want} artists.\n"));
-    let text = complete(llm, DIVE_LIBRARY, &user, Some(&numbers_shape("artists"))).await?;
-    let mut out = parse_numbers(&text, "artists", names.len())?;
+    let text = complete(llm, DIVE_LIBRARY, &user, Some(&dive_library_shape())).await?;
+    let mut out = parse_fits(&text, names.len())?;
     out.truncate(want);
     Ok(out)
 }
 
-/// 1-based numbers under `key`, as indices (in range, once each).
-fn parse_numbers(text: &str, key: &str, count: usize) -> Result<Vec<usize>, String> {
+/// The chosen artists as (index, fit), in the answer's order. A plain
+/// number (a model that kept to the older shape) counts as a fit of 3.
+fn parse_fits(text: &str, count: usize) -> Result<Vec<(usize, u8)>, String> {
     let v = json_in(text)?;
-    let mut out: Vec<usize> = Vec::new();
-    for n in v[key].as_array().into_iter().flatten().filter_map(|n| n.as_u64().or_else(|| n.as_str()?.trim().parse().ok())) {
+    let num = |x: &serde_json::Value| x.as_u64().or_else(|| x.as_str()?.trim().parse().ok());
+    let mut out: Vec<(usize, u8)> = Vec::new();
+    for a in v["artists"].as_array().into_iter().flatten() {
+        let (n, fit) = match num(a) {
+            Some(n) => (n, 3),
+            None => match num(&a["n"]) {
+                Some(n) => (n, num(&a["fit"]).unwrap_or(3).clamp(1, 5)),
+                None => continue,
+            },
+        };
         let at = n as usize;
-        if at >= 1 && at <= count && !out.contains(&(at - 1)) {
-            out.push(at - 1);
+        if at >= 1 && at <= count && !out.iter().any(|(i, _)| *i == at - 1) {
+            out.push((at - 1, fit as u8));
         }
     }
     Ok(out)
 }
 
-const DIVE_NEW: &str = "You build one listener's playlist from music new to them. Suggest artists they have probably never heard whose specific albums answer what they asked for: real artists with released albums that streaming services carry, judged by the specifics of the music (style, era, heaviness, vocals, guitar sound, production, mood), not by shared fans or broad labels. For each, name the album that answers it best and, when you know them, the songs on that album that do (only songs you're sure are on it). Favor lesser-known artists over the well-known names they know already (the artists they play most are listed). Artists that share listeners with their picks may be listed too: some may fit, many won't (shared fans are not the same sound), so suggest only the ones whose music answers the request, alongside your own. Never suggest an artist of their picks, one they know, or one from the list to leave out. Answer with JSON only, no prose around it: {\"picks\": [{\"album\": \"its album that answers the request\", \"artist\": \"the suggested artist\", \"songs\": [\"songs on that album that do\"], \"why\": \"how it answers the request, at most 80 characters\"}]}";
+
+const DIVE_NEW: &str = "You build one listener's playlist from music new to them. Suggest artists they have probably never heard whose albums answer what they asked for: real artists with released albums that streaming services carry, judged by the specifics of the music (style, era, heaviness, vocals, guitar sound, production, mood), not by shared fans or broad labels. For each, name the album that answers it best. This listener may know their kind of music deeply: the artists they play most are listed, and so are the artists close to their picks that they already know. When that second list is long, the well-known names of these styles are no use to them, so reach past them, to the lesser-known. Go wide: every suggestion is checked afterwards (found on the streaming service, and listened to where that's set up), so a long list of real fits is worth more than a short safe one, and a fair guess is welcome; an invented band or album is not. Artists that share listeners with their picks, play on the same small labels or share members with them may be listed as leads: some fit, many don't (shared fans or a shared label are not the same sound), so take the ones whose music answers the request, alongside your own. Never suggest an artist of their picks, one they know, or one from the list to leave out. Best first. Answer with JSON only, no prose around it: {\"picks\": [{\"album\": \"its album that answers the request\", \"artist\": \"the suggested artist\", \"why\": \"how it answers the request, at most 60 characters\"}]}";
+
+/// The parts a wide ask for new artists is split into, side by side: each
+/// its own angle on the same request, so the answers overlap little and
+/// none gets long. (Before: by stretches of the alphabet, which made each
+/// part name a dozen bands from A to C whether or not the best ones start
+/// there.)
+pub const DIVE_NEW_ANGLES: [&str; 3] = [
+    "Your part of the search: the closest in sound. Artists whose records could be mistaken for the picks', or for exactly what they asked for.",
+    "Your part of the search: the same scene and its roots. Bands from the same circles, small labels, countries and years as the picks, their members' other bands, and the bands that came just before them. Another part of the search names the closest and best-known fits: leave the names that first come to mind to it.",
+    "Your part of the search: the far corners. Lesser-known and newer bands (first albums, small labels, other countries) that answer the request: the ones even a deep listener of these styles may have missed. Other parts of the search name the closest fits and the picks' own scene: leave the names that first come to mind to them, and bring the ones they won't.",
+];
 
 fn dive_new_shape() -> serde_json::Value {
     serde_json::json!({
@@ -796,10 +882,9 @@ fn dive_new_shape() -> serde_json::Value {
                     "properties": {
                         "album": { "type": "string" },
                         "artist": { "type": "string" },
-                        "songs": { "type": "array", "items": { "type": "string" } },
                         "why": { "type": "string" },
                     },
-                    "required": ["album", "artist", "songs", "why"],
+                    "required": ["album", "artist", "why"],
                 },
             },
         },
@@ -812,20 +897,24 @@ fn dive_new_shape() -> serde_json::Value {
 pub struct DiveNew {
     pub artist: String,
     pub album: String,
-    pub songs: Vec<String>,
     pub why: String,
 }
 
-/// Artists new to the listener for the brief, about `want` of them
-/// (`hints`: artists sharing listeners with the picks, to consider;
-/// `part`: which part of the ask this is, when it's asked in parts).
-pub async fn dive_new_artists(llm: &Llm, brief: &str, favorites: &[String], skip: &[String], hints: &[String], want: usize, part: &str) -> Result<Vec<DiveNew>, String> {
+/// Artists new to the listener for the brief, about `want` of them, best
+/// first (`known_close`: the artists close to their picks that they know;
+/// `hints`: leads they don't know, to consider; `part`: which part of the
+/// ask this is, when it's asked in parts).
+#[allow(clippy::too_many_arguments)]
+pub async fn dive_new_artists(llm: &Llm, brief: &str, favorites: &[String], known_close: &[String], skip: &[String], hints: &[String], want: usize, part: &str) -> Result<Vec<DiveNew>, String> {
     let mut user = brief.to_string();
     if !favorites.is_empty() {
         user.push_str(&format!("\nThe artists they play most (they know these, and their styles' well-known names): {}\n", favorites.join(", ")));
     }
+    if !known_close.is_empty() {
+        user.push_str(&format!("\nArtists close to their picks that they already know ({} of them: leave these out, and take their number as a sign of how deep their knowledge goes): {}\n", known_close.len(), known_close.join(", ")));
+    }
     if !hints.is_empty() {
-        user.push_str(&format!("\nArtists that share listeners with their picks (they don't know these; consider them, suggest only the ones that fit): {}\n", hints.join(", ")));
+        user.push_str(&format!("\nLeads they don't know (they share listeners, a small label or members with the picks; consider them, suggest only the ones that fit): {}\n", hints.join(", ")));
     }
     if !skip.is_empty() {
         user.push_str(&format!("\nLeave out: {}\n", skip.join(", ")));
@@ -833,7 +922,7 @@ pub async fn dive_new_artists(llm: &Llm, brief: &str, favorites: &[String], skip
     if !part.is_empty() {
         user.push_str(&format!("\n{part}\n"));
     }
-    user.push_str(&format!("\n{want} artists, fewer only if you truly can't name more that fit.\n"));
+    user.push_str(&format!("\nAbout {want} artists, fewer only if you truly can't name more that fit.\n"));
     let text = complete(llm, DIVE_NEW, &user, Some(&dive_new_shape())).await?;
     parse_dive_new(&text)
 }
@@ -848,7 +937,6 @@ fn parse_dive_new(text: &str) -> Result<Vec<DiveNew>, String> {
                 .map(|p| DiveNew {
                     artist: field(p, "artist"),
                     album: field(p, "album"),
-                    songs: p["songs"].as_array().into_iter().flatten().filter_map(|s| s.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
                     why: field(p, "why"),
                 })
                 .filter(|s| !s.artist.is_empty())
@@ -857,7 +945,7 @@ fn parse_dive_new(text: &str) -> Result<Vec<DiveNew>, String> {
         .unwrap_or_default())
 }
 
-const DIVE_ALBUMS: &str = "You build one listener's playlist. For each numbered artist below, choose which of their listed albums can answer what they asked for, best first, judged by what you know of each album's sound (style, era, heaviness, vocals, guitar sound, production, mood); a band's sound moves over a career, so pick the albums, not the band. Leave an artist out when none of its albums fits, and when its listed albums aren't the ones you know under that name (another act with the same name). A note says why an artist was suggested, when it was. Answer with JSON only, no prose around it: {\"artists\": [{\"albums\": [album numbers, best first], \"n\": the artist's number}]}";
+const DIVE_ALBUMS: &str = "You build one listener's playlist. For each numbered artist below, choose which of their listed albums can answer what they asked for, best first, judged by what you know of each album's sound (style, era, heaviness, vocals, guitar sound, production, mood); a band's sound moves over a career, so pick the albums, not the band. Leave an artist out when none of its albums fits, and when its listed albums aren't the ones you know under that name (another act with the same name). A note says why an artist was suggested, when it was. An album may carry how close it sounds to their picks (\"sounds 0.91\": a model listened to it; 0.90 and up very close, around 0.80 related, under 0.70 far): when they want the sound of their picks, let it weigh. Answer with JSON only, no prose around it: {\"artists\": [{\"albums\": [album numbers, best first], \"n\": the artist's number}]}";
 
 fn dive_albums_shape() -> serde_json::Value {
     serde_json::json!({
@@ -926,7 +1014,7 @@ fn parse_dive_albums(text: &str, artists: &[DiveArtistAlbums], each: usize) -> R
     Ok(out)
 }
 
-const DIVE_SONGS: &str = "You build one listener's playlist. For each numbered album below, choose the songs on it that best answer what they asked for, best first, or none when the album doesn't fit after all. Go by what's written about the album (a review that singles out songs counts for a lot), each song's title, length and place on the album, and what you know of the songs themselves. Songs marked popular are the band's best known on the streaming service: that alone is no reason to choose them. A song may carry what listening to it found: sound, how close it sounds to their picks (from a model trained to tell artists apart by their sound: 0.90 and up very close, around 0.80 related, under 0.70 far), and styles, what it sounds like among Discogs' 400 styles. When they ask for the sound of their picks (guitars, vocals, pace, production, feel), let sound weigh heavily, more than an album's reputation or a song's popularity; when they ask for something their picks don't have (another genre, a mood, an era), go by the request first. Styles help with words like heavier, rawer, cleaner or not atmospheric. A song without them wasn't heard. Answer with JSON only, no prose around it: {\"albums\": [{\"n\": the album's number, \"songs\": [{\"n\": the song's number, \"why\": \"why it answers the request, at most 80 characters\"}]}]}";
+const DIVE_SONGS: &str = "You build one listener's playlist. For each numbered album below, choose the songs on it that best answer what they asked for, best first, or none when the album doesn't fit after all. Go by what's written about the album (a review that singles out songs counts for a lot), each song's title, length and place on the album, and what you know of the songs themselves. Songs marked popular are the band's best known on the streaming service: that alone is no reason to choose them. A song may carry what listening to it found: sound, how close it sounds to their picks (from a model trained to tell artists apart by their sound: 0.90 and up very close, around 0.80 related, under 0.70 far), then in brackets the share of all the songs heard for this playlist that it sounds closer than (inside one kind of music the numbers bunch up, so the share tells more: 90% is among the closest here, 20% among the furthest); styles, what it sounds like among Discogs' 400 styles; \"nearer the hits\" or \"nearer the misses\" when it sounds more like the songs they liked of the last try, or more like the ones they didn't; and, when what they ask turns on them, four things measured in the song itself, each from 1 (the least of the songs heard here) to 10 (the most): pace (how much happens in a second), bass (how much low end), bright (how high its sound sits: thin and biting against dark and muffled) and swing (how much it swells and drops). THEIR PICKS MEASURED, when given, are their picks on the same scales: faster than their picks means a higher pace than theirs. When they ask for the sound of their picks (guitars, vocals, pace, production, feel), let sound weigh heavily, more than an album's reputation or a song's popularity; when they ask for something their picks don't have (another genre, a mood, an era), go by the request first. Styles help with words like heavier, rawer, cleaner or not atmospheric. A song without them wasn't heard. Answer with JSON only, no prose around it: {\"albums\": [{\"n\": the album's number, \"songs\": [{\"n\": the song's number, \"why\": \"why it answers the request, at most 80 characters\"}]}]}";
 
 fn dive_songs_shape() -> serde_json::Value {
     serde_json::json!({
@@ -990,7 +1078,7 @@ fn parse_dive_album_songs(text: &str, counts: &[usize], each: usize) -> Result<V
     Ok(out)
 }
 
-const DIVE_CHOOSE: &str = "You make one listener's playlist from the numbered candidate songs below: choose the ones that best answer what they asked for, judged by the specifics of each song and its album (style, era, heaviness, vocals, guitar sound, production, mood), and leave out the ones that don't, even if that makes the list shorter. Some candidates carry what listening to them found: sound, how close the song sounds to their picks (0.90 and up very close, under 0.70 far), and the styles heard in it; weigh them as the request asks, heavily when it's about the sound of their picks. Keep to the per-artist limit you're given. Order the chosen songs so the playlist opens strong and flows, pace and mood varied, the same artist kept apart. Give the playlist a short title of a few words that says what it is (no quotes, no emoji). Answer with JSON only, no prose around it: {\"songs\": [{\"n\": the song's number, \"why\": \"why it belongs, at most 80 characters\"}], \"title\": \"...\"}";
+const DIVE_CHOOSE: &str = "You make one listener's playlist from the numbered candidate songs below: choose the ones that best answer what they asked for, judged by the specifics of each song and its album (style, era, heaviness, vocals, guitar sound, production, mood), and leave out the ones that don't, even if that makes the list shorter. Some candidates carry what listening to them found: sound, how close the song sounds to their picks (0.90 and up very close, under 0.70 far), with the share of all the songs heard for this playlist that it sounds closer than in brackets (90%: among the closest here); the styles heard in it; \"nearer the hits\" or \"nearer the misses\" of the last try; and, when the request turns on them, pace, bass, bright and swing, each from 1 (the least of the songs heard) to 10 (the most), with THEIR PICKS MEASURED on the same scales. Weigh them as the request asks, heavily when it's about the sound of their picks or about what was measured. Keep to the per-artist limit you're given. Order the chosen songs so the playlist opens strong and flows, pace and mood varied, the same artist kept apart. Give the playlist a short title of a few words that says what it is (no quotes, no emoji). Answer with JSON only, no prose around it: {\"songs\": [{\"n\": the song's number, \"why\": \"why it belongs, at most 80 characters\"}], \"title\": \"...\"}";
 
 fn dive_choose_shape() -> serde_json::Value {
     serde_json::json!({
@@ -1244,11 +1332,24 @@ mod tests {
         let r = parse_dive_reply(r#"{"done":false,"say":"How strict should it be?"}"#).unwrap();
         assert_eq!((r.count, r.per_artist, r.done), (30, 1, false));
         assert!(parse_dive_reply(r#"{"done":false,"say":""}"#).is_err());
-        let n = parse_numbers(r#"{"artists":[3,"1",3,9,0]}"#, "artists", 5).unwrap();
-        assert_eq!(n, vec![2, 0]);
-        let new = parse_dive_new(r#"{"picks":[{"album":"Hero","artist":"Bölzer","songs":["Hero"," ",""],"why":"x"},{"artist":""}]}"#).unwrap();
+        // (an answer in pieces is read whole: an object per album, words
+        // after it, the answer begun again)
+        let v = json_in("Here:\n{\"albums\": [{\"n\": 4, \"songs\": []}]}\n{\"albums\": [{\"n\": 1, \"songs\": []}], \"title\": \"x\"}\nThat's all {really}.").unwrap();
+        assert_eq!(v["albums"].as_array().unwrap().len(), 2);
+        assert_eq!(v["title"], "x");
+        assert_eq!(json_in(r#"{"a": {"b": 1}} and so on"#).unwrap()["a"]["b"], 1);
+        assert!(json_in(r#"{"a": [1, 2"#).is_err());
+        assert!(json_in("no braces").is_err());
+        // (the talk's say on the sound: related unless it says otherwise)
+        assert_eq!((r.sound.as_str(), r.measures), ("related", false));
+        let r = parse_dive_reply(r#"{"done":true,"say":"ok","sound":"Close","measures":"true"}"#).unwrap();
+        assert_eq!((r.sound.as_str(), r.measures), ("close", true));
+        // (the library's artists with their fits; a plain number is a fit of 3)
+        let n = parse_fits(r#"{"artists":[{"n":3,"fit":5},{"n":"1","fit":9},{"n":3,"fit":1},9,2,{"fit":4}]}"#, 5).unwrap();
+        assert_eq!(n, vec![(2, 5), (0, 5), (1, 3)]);
+        let new = parse_dive_new(r#"{"picks":[{"album":"Hero","artist":"Bölzer","songs":["Hero"],"why":"x"},{"artist":""}]}"#).unwrap();
         assert_eq!(new.len(), 1);
-        assert_eq!(new[0].songs, vec!["Hero"]);
+        assert_eq!((new[0].album.as_str(), new[0].why.as_str()), ("Hero", "x"));
         let artists = vec![
             DiveArtistAlbums { artist: "A".into(), albums: vec!["One".into(), "Two".into(), "Three".into()], ..Default::default() },
             DiveArtistAlbums { artist: "B".into(), albums: vec!["Only".into()], ..Default::default() },

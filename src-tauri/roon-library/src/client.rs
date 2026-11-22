@@ -682,6 +682,12 @@ pub struct PlaylistEntry {
 #[serde(rename_all = "camelCase")]
 pub struct TagCard {
     pub handle: String,
+    /// Roon's durable id for it (hex): what a pin is kept by, since the handle is this session's only
+    /// and two tags can share a name.
+    pub tag_id: Option<String>,
+    /// Roon's words for what sort of tag it is (TagLite's Type and Subtype), as the Core sends them.
+    pub kind: Option<String>,
+    pub subtype: Option<String>,
     pub name: String,
     pub count: Option<i32>,
     pub image_key: Option<String>,
@@ -826,6 +832,11 @@ pub struct PlaylistCard {
     /// Unix ms: the only date a playlist carries, and what "newest first"
     /// goes by.
     pub modified_at: Option<i64>,
+    /// The profile that made it, by its id (hex), when the Core says who did: Roon keeps that for the
+    /// playlists made in Roon. None for a streaming service's or a file's playlist.
+    pub profile_id: Option<String>,
+    /// The user's Roon tags on the playlist, A to Z (Roon tags playlists as it does albums and songs).
+    pub tags: Vec<TagRef>,
 }
 
 /// What `search` found: Roon's top hits first in each list.
@@ -3537,6 +3548,9 @@ impl LibraryClient {
             .filter(|t| t.has_field("Name"))
             .map(|t| TagCard {
                 handle: t.oid.to_string(),
+                tag_id: t.field("TagId").and_then(Value::as_bytes).map(|b| b.iter().map(|x| format!("{x:02x}")).collect()),
+                kind: t.str_field("Type").map(str::to_string).filter(|s| !s.is_empty()),
+                subtype: t.str_field("Subtype").map(str::to_string).filter(|s| !s.is_empty()),
                 name: t.str_field("Name").unwrap_or_default().to_string(),
                 count: ["ItemCount", "Count", "TotalCount"].iter().find_map(|n| t.field(n).and_then(Value::as_int)),
                 image_key: image_key(&g, t, "Image"),
@@ -3544,6 +3558,56 @@ impl LibraryClient {
             .collect();
         tags.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
         Ok(tags)
+    }
+
+    /// A few pictures for a tag's tile, as image keys: the tag's own picture if it was given one, then
+    /// the sample covers Roon keeps for it (what Roon's Tags page shows). Library::GetTag only: the
+    /// tag's items aren't read. Empty for a tag with nothing to show.
+    pub async fn tag_images(&self, handle: &str, most: usize) -> Result<Vec<String>, LibraryError> {
+        let oid: u64 = handle.parse().map_err(|_| LibraryError::Unconfirmed("bad tag handle".into()))?;
+        let (library, profile) = {
+            let g = self.inner.graph.lock().unwrap();
+            (g.first_of_type("Library").map(|o| o.oid), self.profile_object(&g).map(|o| o.oid))
+        };
+        let (Some(library), Some(profile)) = (library, profile) else {
+            return Err(LibraryError::UnsupportedCore("no Library service or Profile in the graph".into()));
+        };
+        let mut args = Writer::new();
+        args.long(profile).long(oid);
+        let res = self.inner.remoting.call(library, SIG_GET_TAG, args.as_bytes()).await?;
+        if !res.success() {
+            return Err(RemotingError::Failed { method: "GetTag".into(), status: res.status }.into());
+        }
+        let tag = Reader::new(&res.payload).flex_long().ok().filter(|t| *t != 0).ok_or_else(|| LibraryError::Unconfirmed("the tag did not come".into()))?;
+        self.wait_until(Duration::from_secs(3), |g| g.get(tag).is_some()).await;
+        // (its sample images come as a list of their own; a tag without any has none to wait for long)
+        let listed = |g: &ObjectGraph| {
+            g.get(tag)
+                .and_then(|t| g.deref(t.field("SampleImages")))
+                .and_then(|l| l.items.as_ref())
+                .is_some_and(|items| items.iter().all(|i| g.get(*i).is_some()))
+        };
+        self.wait_until(Duration::from_millis(600), listed).await;
+        let g = self.inner.graph.lock().unwrap();
+        let Some(t) = g.get(tag) else { return Ok(Vec::new()) };
+        let mut keys: Vec<String> = image_key(&g, t, "Image").into_iter().collect();
+        for image in g.deref(t.field("SampleImages")).and_then(|l| l.items.clone()).unwrap_or_default() {
+            if keys.len() >= most {
+                break;
+            }
+            let key = g
+                .get(image)
+                .and_then(|image| image.str_field("Url"))
+                .and_then(|url| url.strip_prefix("broker:///image/"))
+                .and_then(|rest| rest.split('.').next())
+                .filter(|key| !key.is_empty());
+            if let Some(key) = key {
+                if !keys.iter().any(|k| k == key) {
+                    keys.push(key.to_string());
+                }
+            }
+        }
+        Ok(keys)
     }
 
     /// What a tag holds: its albums, artists and songs (Library::GetTag,
@@ -5664,6 +5728,12 @@ fn describe_playlist(g: &ObjectGraph, p: &RoonObject) -> PlaylistCard {
         image_key,
         read_only: p.field("IsReadOnly").and_then(Value::as_bool) == Some(true),
         modified_at: p.field("ModificationTime").and_then(ticks_to_ms),
+        profile_id: g
+            .deref(p.field("Profile"))
+            .and_then(|profile| profile.field("ProfileId"))
+            .and_then(Value::as_bytes)
+            .map(|b| b.iter().map(|x| format!("{x:02x}")).collect()),
+        tags: tags_of(g, p),
     }
 }
 

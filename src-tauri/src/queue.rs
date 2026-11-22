@@ -24,12 +24,18 @@
 //! this API's queue for a replacement didn't work: jumping far ahead ("play
 //! from here") looks the same in the first 100 songs, and its item ids
 //! aren't the Core's.
+//!
+//! And what each zone's playing was started from, when Toasted started it: a
+//! playlist, by its name and Roon's id for it (`PlayingFrom`, kept per zone
+//! in `wrapped-playing-from.json`, command `roon_playing_from`, event
+//! `playing-from`). The player says "Playing from" with it while the playing
+//! song is on that playlist. Something started in Roon itself isn't known.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use roon_api::{Core, QueueChange, QueueEvent, QueueItem};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -99,6 +105,26 @@ struct Inner {
     /// Per zone: the Core's id for the first item of the queue a Wrapped
     /// radio started (loaded from and saved to `wrapped-queue-starts.json`).
     starts: Option<HashMap<String, u64>>,
+    /// Per zone: what its playing was started from (loaded from and saved to
+    /// `wrapped-playing-from.json`).
+    from: Option<HashMap<String, PlayingFrom>>,
+}
+
+/// What a zone's playing was started from in Toasted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayingFrom {
+    /// "playlist" (the only kind so far).
+    pub kind: String,
+    pub name: String,
+    /// Roon's durable id for the playlist (hex), when it has one.
+    pub playlist_id: Option<String>,
+    /// When it was started, Unix ms.
+    pub at: i64,
+}
+
+fn from_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path().app_data_dir().ok().map(|dir| dir.join("wrapped-playing-from.json"))
 }
 
 fn starts_path(app: &AppHandle) -> Option<std::path::PathBuf> {
@@ -106,6 +132,15 @@ fn starts_path(app: &AppHandle) -> Option<std::path::PathBuf> {
 }
 
 impl Inner {
+    fn playing_from(&mut self, app: Option<&AppHandle>) -> &mut HashMap<String, PlayingFrom> {
+        self.from.get_or_insert_with(|| {
+            app.and_then(from_path)
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default()
+        })
+    }
+
     fn starts(&mut self, app: Option<&AppHandle>) -> &mut HashMap<String, u64> {
         self.starts.get_or_insert_with(|| {
             app.and_then(starts_path)
@@ -275,6 +310,38 @@ pub fn set_start(app: &AppHandle, zone_id: &str, item: u64) {
     if let (Some(path), Ok(text)) = (starts_path(app), serde_json::to_string(&starts)) {
         let _ = std::fs::write(path, text);
     }
+}
+
+/// Notes what the zone's playing was just started from (None: from something
+/// that isn't a list, which ends the last note), keeps it for the next run,
+/// and tells the pages.
+pub fn set_from(app: &AppHandle, zone_id: &str, from: Option<PlayingFrom>) {
+    let queue = app.state::<Queue>();
+    {
+        let mut inner = queue.inner.lock().unwrap();
+        let all = inner.playing_from(Some(app));
+        match &from {
+            Some(from) => {
+                all.insert(zone_id.to_string(), from.clone());
+            }
+            None => {
+                if all.remove(zone_id).is_none() {
+                    return;
+                }
+            }
+        }
+        if let (Some(path), Ok(text)) = (from_path(app), serde_json::to_string(&*all)) {
+            let _ = std::fs::write(path, text);
+        }
+    }
+    let _ = app.emit("playing-from", serde_json::json!({ "zoneId": zone_id, "from": from }));
+}
+
+/// What the zone's playing was started from in Toasted, if it was (see the
+/// notes at the top).
+#[tauri::command]
+pub fn roon_playing_from(app: AppHandle, queue: State<'_, Queue>, zone_id: String) -> Option<PlayingFrom> {
+    queue.inner.lock().unwrap().playing_from(Some(&app)).get(&zone_id).cloned()
 }
 
 /// The Core's id for the item the zone's current queue began with, when a
