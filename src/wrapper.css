@@ -2505,6 +2505,48 @@ html.invert-colors {
   border-left: 1px solid var(--border);
 }
 
+/* All of the queue itself, inside the panel or (see below) the player's Queue piece */
+.queue-box {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* The queue as a piece of Now Playing: no background, no Close, and while
+   the layout is edited its buttons and rows rest (the piece is dragged) */
+.piece-queue .piece-content,
+.piece-queue .queue-box {
+  height: 100%;
+}
+
+.piece-queue #queue-close {
+  display: none;
+}
+
+/* (its top part hidden in the editor: the songs only) */
+.piece-queue.no-head .queue-head,
+.piece-queue.no-head .queue-save-form {
+  display: none;
+}
+
+/* (its scrollbar hidden in the editor: the list still scrolls) */
+.piece-queue.no-scrollbar .queue-scroll {
+  scrollbar-width: none;
+}
+
+.piece-queue.no-scrollbar .queue-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.stage-editing .piece-queue .piece-content {
+  pointer-events: none;
+}
+
+#queue-btn[hidden] {
+  display: none;
+}
+
 /* Its left edge: dragged, the panel gets wider or narrower (wrapper.js keeps
    the width); a line shows there while it's held or under the pointer. All
    of it inside the panel: outside, the window is cut away for Roon. */
@@ -4072,6 +4114,15 @@ html.invert-colors {
   align-items: center;
   gap: 10px;
   margin: -6px 0 4px;
+}
+
+/* A playlist's page: its search box at the left of the row, the wrench and Columns at the right */
+.wrapped-playlist-row .wrapped-filter {
+  margin: 0;
+}
+
+.wrapped-playlist-row .wrapped-track-tools {
+  margin-left: auto;
 }
 
 /* A playlist's page: whose it is, beside Play */
@@ -6836,6 +6887,10 @@ body > .wrapped-toast {
   margin-top: 0.3em;
 }
 
+.wrapped-piece-thumbs[hidden] {
+  display: none;
+}
+
 .wrapped-piece .wrapped-piece-thumbs .rate-label {
   margin-right: 0.4em;
   color: inherit;
@@ -9483,6 +9538,17 @@ body.wrapped-column-moving * {
   margin-top: 6px;
 }
 
+/* "+ Tag" after an album's tags, and its menu of tags (wrapper.js, albumTagMenu) */
+.wrapped-tag-add {
+  position: relative;
+  display: inline-flex;
+}
+
+.wrapped-tag-menu {
+  right: auto;
+  left: 0;
+}
+
 /* The moving bars beside the title of the playing song (wrapper.js, trackEq; the queue's are .queue-eq) */
 .wrapped-track-eq {
   display: none;
@@ -9738,6 +9804,20 @@ body.pin-moving * {
 
 .wrapped-cards > .pin-drag.drop-after {
   box-shadow: 3px 0 0 var(--accent);
+}
+
+/* The Tags page's grid and list switch: at the right, without the sizes and the wrench */
+.wrapped-tags-row {
+  justify-content: flex-end;
+}
+
+.wrapped-tags-row .wrapped-tags-kinds {
+  margin-right: auto;
+}
+
+.wrapped-tags-row .wrapped-shelf-sizes,
+.wrapped-tags-row .wrapped-shelf-wrench {
+  display: none;
 }
 
 /* A tag's pin, in its card's corner: there while it is pinned, on hover otherwise */

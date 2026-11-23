@@ -296,6 +296,8 @@ pub struct WrappedSettings {
     /// Only the playlists of the profile in use show (the Playlists page, the side menu, Add to
     /// Playlist): the ones Roon says it made, and the ones with no maker. Off by default.
     pub own_playlists_only: bool,
+    /// "+ Tag" on an album's page: putting the album on a Roon tag, or taking it off. On by default.
+    pub tag_edit: bool,
     /// Playlists given to a profile by hand, over what Roon says: playlist key (Roon's id for it, hex,
     /// or "name:<name>") to a profile id, or to "" for everyone.
     pub playlist_profiles: HashMap<String, String>,
@@ -373,6 +375,7 @@ impl Default for WrappedSettings {
             pinned_tags: Vec::new(),
             pinned_tags_by_profile: HashMap::new(),
             own_playlists_only: false,
+            tag_edit: true,
             playlist_profiles: HashMap::new(),
             playlist_sections: vec!["discover".into(), "wrapped".into(), "other".into()],
             genres: "wrapped".into(),

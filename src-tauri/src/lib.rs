@@ -901,6 +901,7 @@ pub fn run() {
             library::library_tags,
             library::library_tag_contents,
             library::library_tag_images,
+            library::library_tag_album,
             library::library_listen_later,
             library::library_listen_later_remove,
             discover::wrapper_build,

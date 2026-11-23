@@ -204,6 +204,9 @@
           <!-- Wrapped: a title and icon buttons (each closes Now Playing and
                opens the Wrapped page); its contents are its own control, so
                the layout's font and edges apply like the others' -->
+          <!-- The queue as a piece of the player (off unless switched on in the
+               editor): the queue panel's contents sit here while it shows -->
+          <div class="piece piece-queue" data-piece="queue"><div class="piece-content"></div></div>
           <div class="piece piece-wrapped" data-piece="wrapped">
             <div class="piece-content">
               <div id="wrapped-piece" class="wrapped-piece">
@@ -244,9 +247,14 @@
                   </div>
                 </div>
                 <!-- A Deep Dive's song: the Deep Dive it's from and why it's
-                     there, no thumbs (wrapper.js, renderDivePiece) -->
+                     there, and its thumbs (wrapper.js, renderDivePiece) -->
                 <div id="wrapped-piece-dive" class="wrapped-piece-rate wrapped-piece-dive" hidden>
                   <div class="wrapped-piece-why"></div>
+                  <div class="wrapped-piece-thumbs" hidden>
+                    <span class="rate-label" title="A thumb up marks this song a hit, a thumb down a miss: the same marks as on Deep Dive's page. The next Deep Dive made from this one (Talk it over) goes by them. The same thumb again takes it back.">Hit or miss?</span>
+                    <button class="rate-btn down" data-dive-vote="-1" aria-label="A miss"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg></button>
+                    <button class="rate-btn up" data-dive-vote="1" aria-label="A hit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg></button>
+                  </div>
                 </div>
                 <!-- "Playing from": the playlist the playing was started from
                      in Toasted (wrapper.js, renderFromPiece) -->
@@ -303,6 +311,7 @@
                 <button class="chip" data-show="quality">Quality</button>
                 <button class="chip" data-show="volume">Volume</button>
                 <button class="chip" data-show="wrapped">Wrapped</button>
+                <button class="chip" data-show="queue" title="The queue as a piece of the player. While it shows, the queue button in the controls is gone">Queue</button>
               </div>
               <!-- The layout's own settings, set off from the pieces by a line
                    (on a line of their own when the window's too narrow) -->
@@ -388,6 +397,12 @@
                 <label class="editor-check" title="Show the tags you've put on the playing song or its album in Roon (needs Hearts &amp; Library)"><input id="editor-wrapped-tags" type="checkbox" /> Tags</label>
                 <label id="editor-wrapped-titles-label" class="editor-check" title="A small &quot;Genres&quot; and &quot;Tags&quot; over each line"><input id="editor-wrapped-titles" type="checkbox" /> Titles</label>
                 <label class="editor-check" title="While a playlist you started in Toasted is playing, &quot;Playing from&quot; and its name show under the buttons"><input id="editor-wrapped-from" type="checkbox" /> Playing from</label>
+              </div>
+              <!-- The Queue piece -->
+              <div id="editor-queue" class="editor-group" hidden>
+                <label class="editor-check" title="The queue still scrolls with the wheel"><input id="editor-queue-scrollbar" type="checkbox" /> Hide scrollbar</label>
+                <label class="editor-check" title="Leaves out the title, the count, Save as playlist and Open Roon's queue: only the songs show"><input id="editor-queue-head" type="checkbox" /> Hide top part</label>
+                <label class="editor-check" title="Where the playing song sits in the list. All the way left: at the top, with no earlier songs in view. All the way right: at the bottom, with only what came before it above. Double-click for the usual place">Playing song <input id="editor-queue-now" class="editor-range" type="range" min="0" max="100" step="1" /></label>
               </div>
               <div id="editor-play" class="editor-group" hidden>
                 <span class="editor-label">Play button</span>
@@ -598,6 +613,9 @@
       <aside id="queue-panel" class="queue-panel" hidden>
         <!-- Its left edge, dragged to make the panel wider or narrower (wrapper.js) -->
         <div id="queue-grip" class="queue-grip" title="Drag to change the queue's width; double-click for the usual width"></div>
+        <!-- All of the queue itself: it moves into Now Playing's Queue piece while that is shown
+             (wrapper.js, placeQueueBox) -->
+        <div id="queue-box" class="queue-box">
         <div class="queue-head">
           <div class="queue-heading">
             <div class="queue-title">Queue</div>
@@ -621,6 +639,7 @@
           <p id="queue-empty" class="queue-empty" hidden>The queue is empty.</p>
           <ol id="queue-list" class="queue-list"></ol>
           <p id="queue-more" class="queue-more" hidden></p>
+        </div>
         </div>
       </aside>
 

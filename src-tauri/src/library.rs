@@ -1375,6 +1375,19 @@ pub async fn library_tags(app: AppHandle) -> Result<Vec<roon_library::TagCard>, 
     Ok(tags)
 }
 
+/// Puts an album on one of the user's Roon tags (`on`), or takes it off. Returns the album's tags as
+/// Roon has them afterwards (it may take a moment to follow: the page fills in what was asked).
+#[tauri::command]
+pub async fn library_tag_album(app: AppHandle, tag: String, album: String, on: bool) -> Result<Vec<roon_library::TagRef>, String> {
+    let library = app.state::<Library>();
+    let client = library.client().ok_or_else(|| not_ready(&library))?;
+    let _hold = hold_link();
+    let albums = [album.clone()];
+    let (add, remove): (&[String], &[String]) = if on { (&albums, &[]) } else { (&[], &albums) };
+    client.edit_tag_albums(&tag, add, remove).await.map_err(describe)?;
+    Ok(client.album_card(&album).map(|c| c.tags).unwrap_or_default())
+}
+
 /// A few pictures for a tag's tile (Roon's own sample covers for it), as image keys.
 #[tauri::command]
 pub async fn library_tag_images(app: AppHandle, handle: String) -> Result<Vec<String>, String> {

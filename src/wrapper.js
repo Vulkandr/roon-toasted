@@ -697,6 +697,10 @@ const PIECES = {
   // icons are the app's own drawings, the same in every pack, so the
   // editor offers it no icon pack (`ownIcons`); the icon edge still applies
   wrapped: { kind: "auto", node: "#wrapped-piece", text: true, icons: true, ownIcons: true },
+  // The queue as a piece: a box with a height of its own (`h`, of the
+  // stage's), which the queue panel's contents move into while it shows
+  // (placeQueueBox). Off unless switched on in the editor.
+  queue: { kind: "box" },
 };
 const DEFAULT_ICONS = "lucide";
 // The app's own accent (wrapper.css), for bars set to the app's color
@@ -759,6 +763,8 @@ const DEFAULT_LAYOUT = {
     zone: { visible: true, x: 0.985, y: 0.975, size: 0.024, font: DEFAULT_FONT, icons: DEFAULT_ICONS, ...NO_TEXT_EDGE, ...NO_ICON_EDGE },
     volume: { visible: true, x: 0.99, y: 0.45, len: 0.78, size: 0.0173, vertical: true, font: DEFAULT_FONT, icons: DEFAULT_ICONS, bar: "line", mirror: true, side: "top", labelScale: 1, ...NO_TEXT_EDGE, ...NO_ICON_EDGE },
     wrapped: { visible: true, x: 0.015, y: 0.03, size: 0.0173, font: DEFAULT_FONT, ...NO_TEXT_EDGE, ...NO_ICON_EDGE },
+    // (it comes snapped to the album art's right side, top to top, until it's moved)
+    queue: { visible: false, x: 0.8, y: 0.15, w: 0.22, h: 0.7, size: 0.0173, nowAt: 0.15, scrollbar: true, snap: { x: { to: "art", mine: "s", theirs: "e", gap: 0.01 }, y: { to: "art", mine: "s", theirs: "s" } } },
   },
 };
 const ASPECT_RANGE = [0.2, 6]; // the narrowest and widest shape kept
@@ -1806,6 +1812,7 @@ function makeHandles(id) {
   // Seek and volume: the ends change the length, the sides the thickness
   const dirs = PIECES[id].bar ? ["n", "s", "w", "e"] : ["nw", "ne", "sw", "se"];
   if (!PIECES[id].bar && kind === "box") dirs.push("w", "e");
+  if (id === "queue") dirs.push("n", "s");
   for (const dir of dirs) {
     const handle = document.createElement("span");
     handle.className = `handle ${dir}`;
@@ -1958,8 +1965,62 @@ function lockShape() {
 
 // Puts every piece where the layout says, in pixels: first its size, then
 // (knowing how big it came out) its place
+// Where the playing song sits in the queue's list. In the panel: near the top with the two rows before
+// it in view. In the player's Queue piece, where its slider says (`nowAt`, 0 to 1): all the way up, the
+// playing song leads and no earlier one shows; all the way down, it is the last row in view, with what
+// came before it above. `label`: the "Now playing" line over the song.
+function placeQueueNow(label = queueBox.querySelector(".queue-now-label")) {
+  const scroller = queueBox.querySelector(".queue-scroll");
+  if (!label || !scroller) return;
+  const box = scroller.getBoundingClientRect();
+  const at = layout.pieces.queue?.nowAt;
+  if (queueBox.parentElement === queuePanel || typeof at !== "number") {
+    let top = label;
+    for (let n = 0; n < 2 && top.previousElementSibling; n += 1) top = top.previousElementSibling;
+    scroller.scrollTop += top.getBoundingClientRect().top - box.top - 4;
+    return;
+  }
+  const song = label.nextElementSibling || label;
+  const up = scroller.scrollTop + label.getBoundingClientRect().top - box.top;
+  const down = scroller.scrollTop + song.getBoundingClientRect().bottom - box.top - scroller.clientHeight;
+  scroller.scrollTop = Math.max(0, up + (down - up) * clamp(at, 0, 1));
+}
+
+// The queue's contents sit in the queue panel, or, while Now Playing is open
+// with its Queue piece shown, in that piece (no background there, and the
+// queue button in the controls is gone: the piece is the queue). With Now
+// Playing minimized the button and the panel are back.
+const queueBox = $("#queue-box");
+function placeQueueBox() {
+  const inPiece = !stage.hidden && !!layout.pieces.queue?.visible;
+  const home = inPiece ? pieces.queue.querySelector(".piece-content") : queuePanel;
+  if (queueBox.parentElement !== home) {
+    home.append(queueBox);
+    if (inPiece) {
+      // (the panel, if it was open, closes: its contents are in the player now)
+      queuePanel.hidden = true;
+      queueBtn.classList.remove("on");
+      // (its rows drawn fresh once the pieces are placed: this runs in the middle of placing them, and
+      // anything going wrong here would leave the piece where and how it was, switched off)
+      setTimeout(() => {
+        try {
+          scrolledFor = "";
+          if (queue) renderQueue(queue, true);
+          loadQueueHistory(true);
+          reportHole();
+        } catch (err) {
+          console.error("queue piece", err);
+        }
+      }, 0);
+    }
+  }
+  queueBtn.hidden = inPiece;
+}
+new MutationObserver(() => placeQueueBox()).observe(stage, { attributes: true, attributeFilter: ["hidden"] });
+
 function layoutStage() {
   fitCanvas();
+  placeQueueBox();
   // (the Discover thumbs move between the info and Wrapped pieces)
   if (ratingReady) renderRating();
   renderFormat();
@@ -1988,7 +2049,9 @@ function layoutStage() {
       el.style.fontSize = `${Math.max(MIN_TEXT_SIZE, p.size * H).toFixed(1)}px`;
       if (kind === "box") {
         el.style.width = `${Math.round(p.w * W)}px`;
-        el.style.height = "";
+        el.style.height = id === "queue" ? `${Math.round((p.h || 0.7) * H)}px` : "";
+        if (id === "queue") el.classList.toggle("no-scrollbar", p.scrollbar === false);
+        if (id === "queue") el.classList.toggle("no-head", p.head === false);
       } else if (kind === "bar") {
         el.classList.toggle("vertical", !!p.vertical);
         el.style.width = p.vertical ? "" : `${Math.round(p.len * W)}px`;
@@ -2536,6 +2599,11 @@ function normalizeLayout(saved) {
     for (const id of PIECE_IDS) {
       if (savedPieces[id] && typeof savedPieces[id] === "object") Object.assign(out.pieces[id], savedPieces[id]);
     }
+    // (the queue comes snapped to the art; one that was moved off it is saved without a snap and stays
+    // where it was put. The place build 1313 gave it, at the right edge, counts as not moved)
+    const q = savedPieces.queue;
+    if (q && typeof q === "object" && !q.snap && !(q.x === 0.97 && q.y === 0.35)) delete out.pieces.queue.snap;
+    if (q && q.x === 0.97 && q.y === 0.35) Object.assign(out.pieces.queue, { x: DEFAULT_LAYOUT.pieces.queue.x, y: DEFAULT_LAYOUT.pieces.queue.y, w: DEFAULT_LAYOUT.pieces.queue.w });
     // (a seek bar from before the one list: Waveform on with a look of its
     // own becomes that look's style; the look's name goes)
     const seekBar = out.pieces.seek;
@@ -3011,6 +3079,36 @@ const editorIcons = $("#editor-icons");
 const editorQuality = $("#editor-quality");
 // (the Wrapped piece's Genres and Tags, off unless ticked)
 const editorWrapped = $("#editor-wrapped");
+// (the Queue piece: its scrollbar can be hidden; the list still scrolls)
+const editorQueue = $("#editor-queue");
+const queueScrollCheck = $("#editor-queue-scrollbar");
+// (and its top part, the title with the count and the two buttons)
+// (and where the playing song sits in it: the slider, top to bottom; a double-click for the usual place)
+const QUEUE_NOW_AT = 0.15;
+const queueNowRange = $("#editor-queue-now");
+queueNowRange.addEventListener("input", () => {
+  if (selected !== "queue") return;
+  layout.pieces.queue.nowAt = Number(queueNowRange.value) / 100;
+  changed();
+  placeQueueNow();
+});
+queueNowRange.addEventListener("dblclick", () => {
+  if (selected !== "queue") return;
+  layout.pieces.queue.nowAt = QUEUE_NOW_AT;
+  changed();
+  placeQueueNow();
+});
+const queueHeadCheck = $("#editor-queue-head");
+queueHeadCheck.addEventListener("change", () => {
+  if (selected !== "queue") return;
+  layout.pieces.queue.head = !queueHeadCheck.checked;
+  changed();
+});
+queueScrollCheck.addEventListener("change", () => {
+  if (selected !== "queue") return;
+  layout.pieces.queue.scrollbar = !queueScrollCheck.checked;
+  changed();
+});
 const wrappedGenresCheck = $("#editor-wrapped-genres");
 const wrappedTagsCheck = $("#editor-wrapped-tags");
 // (a title over each line: on unless unticked, and only there to tick
@@ -3128,6 +3226,11 @@ function refreshEditor() {
   editorIcons.hidden = !withIcons;
   editorQuality.hidden = selected !== "quality";
   editorWrapped.hidden = selected !== "wrapped";
+  editorQueue.hidden = selected !== "queue";
+  queueScrollCheck.checked = layout.pieces.queue?.scrollbar === false;
+  queueHeadCheck.checked = layout.pieces.queue?.head === false;
+  queueNowRange.value = Math.round((layout.pieces.queue?.nowAt ?? QUEUE_NOW_AT) * 100);
+  setFill(queueNowRange);
   wrappedGenresCheck.checked = !!layout.pieces.wrapped?.genres;
   wrappedTagsCheck.checked = !!layout.pieces.wrapped?.tags;
   const labelsOn = !!layout.pieces.wrapped?.genres || !!layout.pieces.wrapped?.tags;
@@ -3966,13 +4069,22 @@ function dragTo(cx, cy) {
     if (kind === "bar") p.len = s.len * factor;
     width = s.pw * factor;
     height = s.ph * factor;
+    if (drag.id === "queue") p.h = height / H;
   } else if (sx !== 0) {
     width = clamp(s.pw + sx * dx, MIN_LENGTH, W);
     if (kind === "box") p.w = width / W;
     if (kind === "bar") p.len = width / W;
   } else {
     height = clamp(s.ph + sy * dy, MIN_LENGTH, H);
-    p.len = height / H;
+    if (drag.id === "queue") p.h = height / H;
+    else p.len = height / H;
+  }
+  // (snapped by the side being dragged, or by its center, the piece would grow the other way: that
+  // snap lets go)
+  if (p.snap) {
+    if (sx !== 0 && p.snap.x && p.snap.x.mine !== (sx > 0 ? "s" : "e")) delete p.snap.x;
+    if (sy !== 0 && p.snap.y && p.snap.y.mine !== (sy > 0 ? "s" : "e")) delete p.snap.y;
+    if (!p.snap.x && !p.snap.y) delete p.snap;
   }
   const left = clamp(sx < 0 ? s.px + s.pw - width : s.px, 0, Math.max(0, W - width));
   const top = clamp(sy < 0 ? s.py + s.ph - height : s.py, 0, Math.max(0, H - height));
@@ -4263,6 +4375,21 @@ const pieceWhy = pieceRate.querySelector(".wrapped-piece-why");
 // (a Deep Dive's song gets its own line there: the Deep Dive and why)
 const pieceDive = $("#wrapped-piece-dive");
 const pieceDiveWhy = pieceDive.querySelector(".wrapped-piece-why");
+// (and its thumbs: a hit or a miss, the ones on Deep Dive's page. In the bar they take the Discover
+// thumbs' place, which a Deep Dive's song doesn't have)
+const pieceDiveThumbs = pieceDive.querySelector(".wrapped-piece-thumbs");
+const rateLabel = rateBox.querySelector(".rate-label");
+const RATE_LABEL = rateLabel.textContent;
+const DIVE_RATE_LABEL = "Hit or miss?";
+const DIVE_RATE_HELP = pieceDiveThumbs.querySelector(".rate-label").title;
+// (the settings are declared further down: asked before that while the page loads, the thumbs count as on)
+const diveThumbsOn = () => {
+  try {
+    return wrappedSettings?.diveThumbs !== false;
+  } catch {
+    return true;
+  }
+};
 
 // Wrapped Discovery (Wrapped's Settings): off, the star, the thumbs and
 // the Discover page go away (the html element's "no-discovery" class)
@@ -4323,7 +4450,10 @@ listen("wrapped-settings-changed", (event) => {
   const was = wrappedSettings?.discovery !== false;
   const ownWas = !!wrappedSettings?.sharedGeneral;
   const listsWas = wrappedSettings?.discoverHere !== false;
+  const thumbsWere = diveThumbsOn();
   wrappedSettings = event.payload;
+  // (a Deep Dive song's thumbs switched on or off)
+  if (diveThumbsOn() !== thumbsWere && ratingReady) renderRating();
   // (Discover's lists switched on or off for the profile in use)
   if ((wrappedSettings?.discoverHere !== false) !== listsWas && !wrapped.hidden && ["discover", "home"].includes(wrappedStack.at(-1)?.page)) renderWrapped();
   paintPieceDive();
@@ -4406,11 +4536,14 @@ function diveSongNow() {
 
 // Under the Wrapped piece's buttons, while a Deep Dive's song plays: "From
 // your Deep Dive", its name (opens it on Deep Dive's page) and why the
-// song is there, the same short line as on the page. No thumbs: Deep Dive
-// songs are ordinary listening.
+// song is there, the same short line as on the page, and the page's thumbs
+// for it (a hit or a miss; off with "Thumbs and Swap on its songs").
 function renderDivePiece() {
   const found = diveSongNow();
-  const key = found ? `${found.dive.builtAt}|${found.song.title}|${found.song.artist}` : "";
+  const thumbs = !!found && diveThumbsOn();
+  pieceDiveThumbs.hidden = !thumbs;
+  for (const btn of pieceDiveThumbs.querySelectorAll("[data-dive-vote]")) btn.classList.toggle("on", thumbs && found.song.liked === (btn.dataset.diveVote === "1"));
+  const key = found ? `${found.dive.builtAt}|${found.song.title}|${found.song.artist}|${thumbs}` : "";
   if (pieceDive.dataset.key === key) return;
   pieceDive.dataset.key = key;
   pieceDive.hidden = !found;
@@ -4644,9 +4777,19 @@ function renderRating() {
   renderLabels();
   const song = discoverSongNow();
   const inPiece = !stage.hidden && layout?.pieces?.wrapped?.visible !== false;
-  rateBox.hidden = !song || inPiece;
+  // (a Deep Dive's song: the same two thumbs, as a hit or a miss)
+  const dive = song || !diveThumbsOn() ? null : diveSongNow();
+  rateBox.hidden = (!song && !dive) || inPiece;
+  rateLabel.textContent = dive ? DIVE_RATE_LABEL : RATE_LABEL;
   pieceRate.hidden = !song;
-  if (!song) return;
+  if (!song) {
+    if (dive) {
+      for (const btn of rateBox.querySelectorAll(".rate-btn[data-vote]")) btn.classList.toggle("on", dive.song.liked === (btn.dataset.vote === "1"));
+      delete rateBox.dataset.which;
+      rateBox.title = DIVE_RATE_HELP;
+    }
+    return;
+  }
   const key = song.artist.toLowerCase();
   const mine = discoverRatings.votes[key];
   for (const btn of document.querySelectorAll(".rate-btn[data-vote]")) {
@@ -4719,9 +4862,37 @@ function renderRating() {
   }
 }
 
+// A thumb on the Deep Dive song playing: a hit (1) or a miss (-1), the same thumb again takes it back.
+// It's the mark on Deep Dive's page, which the next try goes by.
+async function rateDiveNow(value) {
+  const found = diveThumbsOn() ? diveSongNow() : null;
+  if (!found) return;
+  const { dive, song } = found;
+  const liked = value > 0;
+  const next = song.liked === liked ? null : liked;
+  try {
+    diveLists = (await invoke("wrapped_dive_rate", { builtAt: dive.builtAt, artist: song.artist, title: song.title, liked: next })).dives || [];
+  } catch (err) {
+    return wrapperToast(String(err));
+  }
+  // (the same song on Deep Dive's page, when it's drawn)
+  diveSongPaints.get(`${dive.builtAt}|${song.artist}|${song.title}`)?.(next);
+  renderRating();
+  wrapperToast(next === true ? `"${song.title}" marked a hit` : next === false ? `"${song.title}" marked a miss` : `Mark on "${song.title}" taken back`);
+}
+// (Deep Dive's page: each drawn song's way to show a mark given in the player)
+const diveSongPaints = new Map();
+for (const btn of pieceDiveThumbs.querySelectorAll("[data-dive-vote]")) {
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (editing) return;
+    rateDiveNow(Number(btn.dataset.diveVote));
+  });
+}
+
 async function rateNow(value) {
   const song = discoverSongNow();
-  if (!song) return;
+  if (!song) return rateDiveNow(value);
   const current = discoverRatings.votes[song.artist.toLowerCase()]?.vote || 0;
   // (the same thumb again takes it back)
   const vote = current === value ? 0 : value;
@@ -5008,10 +5179,7 @@ function renderQueue(payload, fromHistory = false) {
   const key = `${zone?.zoneId}|${payload.items[0]?.queueItemId ?? ""}|${queueHistory.length}`;
   if (nowLabel && key !== scrolledFor) {
     scrolledFor = key;
-    const scroller = queuePanel.querySelector(".queue-scroll");
-    let top = nowLabel;
-    for (let n = 0; n < 2 && top.previousElementSibling; n += 1) top = top.previousElementSibling;
-    scroller.scrollTop += top.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 4;
+    placeQueueNow(nowLabel);
   }
   if (!fromHistory) loadQueueHistory();
   // (the next song tells a list's song played from its list)
@@ -6770,6 +6938,81 @@ document.addEventListener(
   true,
 );
 
+// "+ Tag" on an album's page: a menu of your Roon tags, each with a switch that puts the album on it or
+// takes it off (library.rs, library_tag_album). Roon's own tags only: a smart tag fills itself by its
+// rules. `changed` runs once `card.tags` holds the new list.
+function albumTagMenu(card, changed) {
+  const box = document.createElement("span");
+  box.className = "wrapped-tag-add";
+  const btn = document.createElement("button");
+  btn.className = "wrapped-track-tag wrapped-track-tag-more";
+  btn.textContent = "+ Tag";
+  btn.title = "Put this album on one of your Roon tags, or take it off";
+  const menu = document.createElement("div");
+  menu.className = "wrapped-columns-menu wrapped-tag-menu";
+  menu.hidden = true;
+  let all = null;
+  let busy = false;
+  const paint = () => {
+    menu.replaceChildren();
+    if (!all) return menu.append(wrappedNote("Loading..."));
+    if (!all.length) return menu.append(wrappedNote("No tags yet. Make one in Roon first."));
+    for (const tag of all) {
+      const on = (card.tags || []).some((t) => t.name === tag.name);
+      const item = document.createElement("button");
+      item.className = "wrapped-columns-item";
+      item.setAttribute("role", "switch");
+      item.setAttribute("aria-checked", String(on));
+      const name = document.createElement("span");
+      name.textContent = tag.name;
+      const knob = document.createElement("span");
+      knob.className = `wrapped-switch${on ? " on" : ""}`;
+      item.append(name, knob);
+      item.addEventListener("click", async () => {
+        if (busy) return;
+        busy = true;
+        try {
+          let now = await invoke("library_tag_album", { tag: tag.handle, album: card.handle, on: !on });
+          // (Roon took it but the album's own list hasn't followed yet: what was asked for shows)
+          if (now.some((t) => t.name === tag.name) === on) {
+            now = on ? now.filter((t) => t.name !== tag.name) : [...now, { name: tag.name, handle: tag.handle }].sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: "base" }));
+          }
+          card.tags = now;
+          changed();
+          wrappedToast(on ? `Taken off "${tag.name}"` : `Tagged "${tag.name}"`);
+        } catch (err) {
+          wrappedToast(`Roon didn't change the tag: ${err}`);
+        }
+        busy = false;
+        paint();
+      });
+      menu.append(item);
+    }
+  };
+  // (closes on a click anywhere else, or Escape)
+  const close = (event) => {
+    if (!box.isConnected) return document.removeEventListener("pointerdown", close, true);
+    if (event.type === "keydown" ? event.key === "Escape" : !box.contains(event.target)) menu.hidden = true;
+  };
+  btn.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    menu.hidden = !menu.hidden;
+    if (menu.hidden) return;
+    paint();
+    try {
+      all = (await invoke("library_tags")).filter((t) => !t.kind || t.kind === "explicit");
+    } catch (err) {
+      all = all || [];
+      wrappedToast(String(err));
+    }
+    paint();
+  });
+  document.addEventListener("pointerdown", close, true);
+  menu.addEventListener("keydown", close);
+  box.append(btn, menu);
+  return box;
+}
+
 // One of your Roon tags as a pill (`tag`: its name and handle); a click opens the tag
 function tagPill(tag) {
   const chip = document.createElement("button");
@@ -7094,10 +7337,14 @@ const WRAPPED_PAGES = {
     wrappedHeading(card.title, card.artist);
     wrappedBody.replaceChildren(albumHeader(card));
     // (your Roon tags on the album itself, under its genres: the songs' own are in their rows)
-    if (wrappedSettings?.trackTags !== false && card.tags?.length) {
+    // "+ Tag" after them puts the album on a tag or takes it off (Wrapped's Settings, Album pages)
+    const canTag = wrappedSettings?.tagEdit !== false;
+    if (wrappedSettings?.trackTags !== false && (card.tags?.length || canTag)) {
       const own = document.createElement("div");
       own.className = "wrapped-album-tags";
-      for (const tag of card.tags) own.append(tagPill(tag));
+      const adder = canTag ? albumTagMenu(card, () => paintOwn()) : null;
+      const paintOwn = () => own.replaceChildren(...(card.tags || []).map(tagPill), ...(adder ? [adder] : []));
+      paintOwn();
       wrappedBody.querySelector(".wrapped-genres.outside")?.after(own);
     }
     wrappedFacts("album", card, ticket);
@@ -8392,6 +8639,10 @@ function diveSongTools(d, s, li) {
     buttons.down.classList.toggle("on", s.liked === false);
     li.classList.toggle("miss", s.liked === false);
   };
+  diveSongPaints.set(`${d.builtAt}|${s.artist}|${s.title}`, (liked) => {
+    s.liked = liked;
+    paint();
+  });
   for (const [name, liked, icon, label] of [
     ["up", true, THUMB_UP_ICON, "A hit: more like this next time"],
     ["down", false, THUMB_DOWN_ICON, "A miss: less like this next time"],
@@ -8409,6 +8660,8 @@ function diveSongTools(d, s, li) {
         diveLists = (await invoke("wrapped_dive_rate", { builtAt: d.builtAt, artist: s.artist, title: s.title, liked: next })).dives;
         s.liked = next;
         paint();
+        // (the player's thumbs, when it's the song playing)
+        renderRating();
       } catch (err) {
         wrappedToast(String(err));
       }
@@ -10716,7 +10969,7 @@ const TRACK_COLUMNS = [
 ];
 
 // The Columns list: a switch per column; `onChange` redraws the page
-function wrappedColumnsMenu(entry, onChange) {
+function wrappedColumnsMenu(entry, onChange, save = saveTracksView) {
   const box = document.createElement("div");
   box.className = "wrapped-columns";
   const btn = document.createElement("button");
@@ -10743,7 +10996,7 @@ function wrappedColumnsMenu(entry, onChange) {
       else {
         item.addEventListener("click", () => {
           entry.shown = on ? entry.shown.filter((k) => k !== column.key) : [...entry.shown, column.key];
-          saveTracksView(entry);
+          save(entry);
           paint();
           onChange();
         });
@@ -11093,35 +11346,192 @@ WRAPPED_PAGES.playlist = async function (entry) {
           wrappedToast(String(err));
         }
       }, "wrapped-row-remove");
-    wrappedTrackRows = [];
-    wrappedBody.append(
-      wrappedLazyList(
-        songs,
-        (song) => {
-          const row = libraryTrackRow(song, {
-            playTitle: "Play from here",
-            play: () =>
-              invoke("library_play_playlist_from", { zoneId: zone.zoneId, handle: entry.handle, item: song.itemHandle })
-                .then(() => wrappedToast(`Playing ${name} from "${song.title}"`))
-                .catch((err) => wrappedToast(String(err))),
-            extra: editable ? (row) => row.append(remove(song)) : null,
+    // The songs, in columns as the Tracks page has them: chosen in Columns and moved with the wrench, the
+    // same for every playlist (kept on this PC). A click on a heading sorts by it, again reverses it, and
+    // a third time puts the playlist's own order back. A search box, and your Roon tags as a filter once
+    // a song here carries one.
+    const cols = playlistColumns();
+    const byKey = new Map(TRACK_COLUMNS.map((c) => [c.key, c]));
+    const value = {
+      title: (t) => t.title,
+      artist: (t) => t.artist,
+      albumartist: (t) => t.albumArtist,
+      composer: (t) => t.composer,
+      album: (t) => t.album,
+      format: (t) => t.format,
+      path: (t) => t.path,
+      year: (t) => t.year || 0,
+      added: (t) => t.addedAt || 0,
+      length: (t) => t.lengthSeconds || 0,
+      number: (t) => (t.mediaNumber || 0) * 1000 + (t.trackNumber || 0),
+      dr: (t) => t.dynamicRange ?? 0,
+      plays: (t) => t.plays || 0,
+      lastplayed: (t) => t.lastPlayed || 0,
+      heart: (t) => (t.favorite ? 1 : 0),
+    };
+    const compare = (key) => (x, y) => {
+      const [p, q] = [value[key](x), value[key](y)];
+      return typeof p === "number" && typeof q === "number" ? p - q : String(p || "").localeCompare(String(q || ""), undefined, { sensitivity: "base", numeric: true });
+    };
+    entry.filter ||= "";
+    const tagNames = [...new Set(songs.flatMap((t) => (t.tags || []).map((g) => g.name)))].sort((x, y) => x.localeCompare(y));
+    if (!tagNames.includes(entry.tag)) entry.tag = "";
+    const header = document.createElement("div");
+    const box = document.createElement("div");
+    box.className = "wrapped-tracks-box";
+    const holder = document.createElement("div");
+    const wrenchSlot = document.createElement("div");
+    wrenchSlot.className = "wrapped-wrench-slot";
+    const spacer = (el) => {
+      el.classList.add("wrapped-header-spacer");
+      el.setAttribute("aria-hidden", "true");
+      el.tabIndex = -1;
+      return el;
+    };
+    const show = () => {
+      const columns = cols.order.filter((k) => cols.shown.includes(k)).map((k) => byKey.get(k));
+      // (the play button, the cover, the columns, and the X of a playlist that can be changed)
+      box.style.setProperty("--track-columns", ["auto", "36px", ...columns.map((c) => c.width), ...(editable ? ["auto"] : [])].join(" "));
+      box.classList.toggle("editing", !!cols.editing);
+      wrenchSlot.replaceChildren(
+        wrappedWrench(
+          !!cols.editing,
+          () => {
+            cols.editing = !cols.editing;
+            show();
+          },
+          () => {
+            cols.order = TRACK_COLUMNS.map((c) => c.key);
+            savePlaylistColumns(cols);
+            show();
+          },
+        ),
+      );
+      header.className = `wrapped-track wrapped-library-track wrapped-track-header wrapped-track-grid${cols.editing ? " editing" : ""}`;
+      header.replaceChildren(spacer(wrappedIconButton(WRAPPED_PLAY_ICON, "", () => {}, "wrapped-track-play")), spacer(wrappedArt(null, 80, "")));
+      for (const column of columns) {
+        const cell = document.createElement("button");
+        cell.className = `wrapped-track-cell wrapped-sort-head wrapped-track-head-${column.key}${column.center ? " wrapped-track-center" : ""}${column.key === "length" ? " wrapped-track-length" : ""}`;
+        const text = document.createElement("span");
+        text.textContent = column.head;
+        if (column.key === "heart") cell.classList.add("wrapped-track-head-heart");
+        const dir = document.createElement("span");
+        dir.className = "wrapped-sort-dir";
+        cell.append(text, dir);
+        const on = column.key === entry.sort;
+        cell.classList.toggle("selected", on && !cols.editing);
+        dir.textContent = on && !cols.editing ? (entry.dir === "up" ? "\u25B4" : "\u25BE") : "";
+        if (cols.editing) {
+          cell.title = "Drag onto another heading to move this column";
+          columnDraggable(cell, column.key, (from, to) => {
+            cols.order = columnMoved(cols.order, from, to);
+            savePlaylistColumns(cols);
+            show();
           });
-          // (the playing song lit, as on an album page: the rows are made as the list is scrolled, so each
-          // joins the ones markWrappedPlaying goes over as it comes)
-          if (song.trackId != null) {
-            const own = { row, ids: [song.trackId] };
-            wrappedTrackRows.push(own);
-            markWrappedPlaying([own]);
-          }
-          return row;
-        },
-        "wrapped-tracks",
-        150,
-      ),
-    );
+        } else {
+          cell.title = on ? (entry.dir === column.first ? "Click again to reverse" : "Click again for the playlist's own order") : `Sort by ${column.name.toLowerCase()}`;
+          cell.addEventListener("click", () => {
+            if (entry.sort !== column.key) [entry.sort, entry.dir] = [column.key, column.first];
+            else if (entry.dir === column.first) entry.dir = column.first === "up" ? "down" : "up";
+            else entry.sort = null;
+            show();
+          });
+        }
+        header.append(cell);
+      }
+      const f = entry.filter;
+      const has = (v) => (v || "").toLowerCase().includes(f);
+      let list = songs.filter((t) => (!f || has(t.title) || has(t.artist) || has(t.album) || has(t.albumArtist) || has(t.composer)) && (!entry.tag || (t.tags || []).some((g) => g.name === entry.tag)));
+      if (entry.sort && value[entry.sort]) {
+        const flip = entry.dir === "down" ? -1 : 1;
+        const by = compare(entry.sort);
+        list = list.slice().sort((x, y) => flip * by(x, y));
+      }
+      wrappedTrackRows = [];
+      if (!list.length) return holder.replaceChildren(wrappedNote("No song here matches."));
+      holder.replaceChildren(
+        wrappedLazyList(
+          list,
+          (song) => {
+            const row = libraryTrackRow(song, {
+              columns,
+              playTitle: "Play from here",
+              play: () =>
+                invoke("library_play_playlist_from", { zoneId: zone.zoneId, handle: entry.handle, item: song.itemHandle })
+                  .then(() => wrappedToast(`Playing ${name} from "${song.title}"`))
+                  .catch((err) => wrappedToast(String(err))),
+              extra: editable ? (row) => row.append(remove(song)) : null,
+            });
+            // (the playing song lit, as on an album page: the rows are made as the list is scrolled, so each
+            // joins the ones markWrappedPlaying goes over as it comes)
+            if (song.trackId != null) {
+              const own = { row, ids: [song.trackId] };
+              wrappedTrackRows.push(own);
+              markWrappedPlaying([own]);
+            }
+            return row;
+          },
+          "wrapped-tracks",
+          150,
+        ),
+      );
+    };
+    const find = wrappedFilter("Search this playlist", (text) => {
+      entry.filter = text;
+      show();
+    });
+    find.value = entry.filter;
+    const tools = document.createElement("div");
+    tools.className = "wrapped-track-tools";
+    tools.append(wrenchSlot, wrappedColumnsMenu(cols, () => show(), savePlaylistColumns));
+    const toolRow = document.createElement("div");
+    toolRow.className = "wrapped-tabs-row wrapped-playlist-row";
+    toolRow.append(find);
+    if (tagNames.length) {
+      const pick = document.createElement("select");
+      pick.className = "wrapped-shuffle-select";
+      pick.title = "Only the songs with this Roon tag";
+      pick.append(new Option("Any tag", ""));
+      for (const tag of tagNames) pick.append(new Option(tag, tag));
+      pick.value = entry.tag;
+      pick.addEventListener("change", () => {
+        entry.tag = pick.value;
+        show();
+      });
+      toolRow.append(pick);
+    }
+    toolRow.append(tools);
+    box.append(header, holder);
+    wrappedBody.append(toolRow, box);
+    show();
   };
   paint();
 };
+
+// A playlist page's columns: which show and in what order, the same for every playlist (kept on this PC)
+const PLAYLIST_COLUMNS_KEY = "wrapper.playlistColumns";
+let playlistCols = null;
+function playlistColumns() {
+  if (playlistCols) return playlistCols;
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(PLAYLIST_COLUMNS_KEY)) || {};
+  } catch {
+    // (none kept: the usual ones)
+  }
+  const keys = TRACK_COLUMNS.map((c) => c.key);
+  const shown = Array.isArray(saved.shown) ? saved.shown.filter((k) => keys.includes(k)) : TRACK_COLUMNS.filter((c) => c.on).map((c) => c.key);
+  if (!shown.includes("title")) shown.push("title");
+  playlistCols = { order: columnOrder(saved.order, keys), shown, editing: false };
+  return playlistCols;
+}
+function savePlaylistColumns(cols) {
+  try {
+    localStorage.setItem(PLAYLIST_COLUMNS_KEY, JSON.stringify({ order: cols.order, shown: cols.shown }));
+  } catch {
+    // (they hold for this run)
+  }
+}
 
 WRAPPED_PAGES.tags = async function () {
   wrappedHeading("Tags", "Your Roon tags");
@@ -11141,22 +11551,36 @@ WRAPPED_PAGES.tags = async function () {
   if (!tags.length) return wrappedBody.append(wrappedNote("You have no tags in Roon yet."));
   // The pinned ones first, in the order they were dragged into; each card has a pin in its corner.
   // As tiles, or as a list (the button in the corner; kept on this PC)
-  let asList = false;
-  try {
-    asList = localStorage.getItem(TAGS_LIST_KEY) === "1";
-  } catch {
-    // (no storage: tiles)
+  // (the same grid and list switch as the Artists and Albums pages have, without their sizes and wrench)
+  let asList = shelfView("tags").view === "list";
+  const corner = document.createElement("div");
+  corner.className = "wrapped-tabs-row wrapped-tags-row";
+  // All of them, or only the ones that hold albums, or songs. Roon doesn't say which a tag is (a tag can
+  // hold both), so each tag's contents are read the first time Albums or Songs is picked.
+  const kindTabs = document.createElement("div");
+  kindTabs.className = "wrapped-tabs small wrapped-tags-kinds";
+  for (const [key, label] of [
+    ["all", "All"],
+    ["albums", "Album tags"],
+    ["tracks", "Song tags"],
+  ]) {
+    const tab = document.createElement("button");
+    tab.className = `wrapped-tab${tagsTab === key ? " selected" : ""}`;
+    tab.textContent = label;
+    tab.addEventListener("click", () => {
+      tagsTab = key;
+      for (const other of kindTabs.children) other.classList.toggle("selected", other === tab);
+      paint();
+    });
+    kindTabs.append(tab);
   }
-  const corner = wrappedCorner(asList ? "Tiles" : "List", () => {
-    asList = !asList;
-    try {
-      localStorage.setItem(TAGS_LIST_KEY, asList ? "1" : "0");
-    } catch {
-      // (it holds for this visit)
-    }
-    corner.querySelector("button").textContent = asList ? "Tiles" : "List";
-    paint();
-  });
+  corner.append(
+    kindTabs,
+    wrappedShelfControls("tags", () => {
+      asList = shelfView("tags").view === "list";
+      paint();
+    }),
+  );
   const holder = document.createElement("div");
   wrappedBody.append(corner, holder);
   const togglePin = async (t, pinned) => {
@@ -11242,11 +11666,25 @@ WRAPPED_PAGES.tags = async function () {
   const paint = () => {
     if (ticket !== wrappedTicket) return;
     const keys = pinnedTagKeys();
+    // (Albums or Songs: the tags known to hold some; the ones not read yet are, and the page fills in)
+    let waiting = 0;
+    const of = (list) => {
+      if (tagsTab === "all") return list;
+      return list.filter((t) => {
+        const known = tagKinds.get(tagKey(t));
+        if (known && typeof known.then !== "function") return known[tagsTab] > 0;
+        waiting++;
+        tagHolds(t).then(() => tagsTab !== "all" && paint());
+        return false;
+      });
+    };
     // (two tags can share a name: without Roon's id for them, both go by it)
-    const pinned = tags.filter((t) => keys.includes(tagKey(t))).sort((a, b) => keys.indexOf(tagKey(a)) - keys.indexOf(tagKey(b)));
-    const rest = tags.filter((t) => !keys.includes(tagKey(t)));
+    const pinned = of(tags.filter((t) => keys.includes(tagKey(t))).sort((a, b) => keys.indexOf(tagKey(a)) - keys.indexOf(tagKey(b))));
+    const rest = of(tags.filter((t) => !keys.includes(tagKey(t))));
     const at = wrappedBody.scrollTop;
     holder.replaceChildren();
+    if (waiting) holder.append(wrappedNote(`Looking into ${waiting.toLocaleString()} tag${waiting === 1 ? "" : "s"}...`));
+    else if (!pinned.length && !rest.length) holder.append(wrappedNote(tagsTab === "albums" ? "None of your tags holds an album." : "None of your tags holds a song."));
     if (pinned.length) {
       holder.append(wrappedSection("Pinned"), grid(pinned, true));
       if (rest.length) holder.append(wrappedSection("Your other tags"));
@@ -11256,6 +11694,36 @@ WRAPPED_PAGES.tags = async function () {
   };
   paint();
 };
+
+// The Tags page's tab ("all", "albums" or "tracks"), and what each tag holds (how many albums, songs and
+// artists), read once per tag while Wrapped runs, two tags at a time
+let tagsTab = "all";
+const tagKinds = new Map(); // tag key -> { albums, tracks, artists }, or a promise of it
+const tagKindsWaiting = [];
+let tagKindsAsking = 0;
+function tagHolds(t) {
+  const key = tagKey(t);
+  const known = tagKinds.get(key);
+  if (known) return Promise.resolve(known);
+  const asked = new Promise((resolve) => {
+    const ask = () => {
+      tagKindsAsking++;
+      invoke("library_tag_contents", { handle: t.handle })
+        .then((c) => ({ albums: c.albums?.length || 0, tracks: c.tracks?.length || 0, artists: c.artists?.length || 0 }))
+        .catch(() => ({ albums: 0, tracks: 0, artists: 0 }))
+        .then((holds) => {
+          tagKindsAsking--;
+          tagKinds.set(key, holds);
+          resolve(holds);
+          tagKindsWaiting.shift()?.();
+        });
+    };
+    if (tagKindsAsking < 2) ask();
+    else tagKindsWaiting.push(ask);
+  });
+  tagKinds.set(key, asked);
+  return asked;
+}
 
 // A tag's pictures for its tile (Roon's sample covers for it, as image keys): asked for once per tag while
 // Wrapped runs, four tags at a time
@@ -11288,7 +11756,6 @@ function tagPictures(t) {
 
 // Pinned tags (Wrapped's settings, `pinnedTags`; the profile in use's own, as the pinned playlists are): they
 // lead the Tags page, in the order they are dragged into. Known by Roon's own id for a tag.
-const TAGS_LIST_KEY = "wrapper.tagsAsList";
 const tagKey = (t) => t.tagId || `name:${t.name}`;
 const pinnedTagKeys = () => (Array.isArray(wrappedSettings?.pinnedTags) ? wrappedSettings.pinnedTags : []);
 async function savePinnedTags(keys) {
@@ -13484,7 +13951,7 @@ WRAPPED_PAGES.settings = async function () {
     };
     diveSection.append(
       diveSwitch("Show what's settled first", "diveSettled", "After a Deeper Dive's or a Breakdown's questions, what the talk settled is shown before the playlist is made, in the words it's made from, for you to check or change. Off: it's made as soon as the questions are done."),
-      diveSwitch("Thumbs and Swap on its songs", "diveThumbs", "On each song of a Deep Dive made: a thumb up for a hit, a thumb down for a miss, which the next one (Talk it over) goes by, and Swap, which takes the song off the playlist and puts the next best spare at its end."),
+      diveSwitch("Thumbs and Swap on its songs", "diveThumbs", "On each song of a Deep Dive made, and in the player while one of them plays: a thumb up for a hit, a thumb down for a miss, which the next one (Talk it over) goes by, and Swap, which takes the song off the playlist and puts the next best spare at its end."),
       diveSwitch("Top up a short list", "diveTopup", "When fewer songs fit than you asked for, more artists are taken from the ones held in reserve and it's tried again, twice at most. Off: the list is left as short as it came out."),
       diveSwitch("Look further for new artists", "diveLeads", "For music new to you, artists are also looked for around your picks: the ones Last.fm's listeners share with them, and from MusicBrainz the bands on the same small labels and the other bands of their members. Off: the model's own suggestions and Last.fm's nearest only."),
     );
@@ -14035,6 +14502,25 @@ WRAPPED_PAGES.settings = async function () {
     tagsRow.append(pill);
   }
   cardRow(albumCard, "Roon tags", statusLine("Your Roon tags on the album and on each song, up to two lines a song. The rest are in the song's menu (click the song)"), tagsRow, true);
+
+  // "+ Tag" on an album's page: on unless switched off
+  const tagEditRow = document.createElement("div");
+  tagEditRow.className = "wrapped-tabs small";
+  for (const [value, label] of [
+    [false, "Off"],
+    [true, "On"],
+  ]) {
+    const pill = document.createElement("button");
+    pill.className = `wrapped-tab${(wrappedSettings.tagEdit !== false) === value ? " selected" : ""}`;
+    pill.textContent = label;
+    pill.addEventListener("click", async () => {
+      if ((wrappedSettings.tagEdit !== false) === value) return;
+      await save({ tagEdit: value });
+      for (const other of tagEditRow.children) other.classList.toggle("selected", other === pill);
+    });
+    tagEditRow.append(pill);
+  }
+  cardRow(albumCard, "Add and remove tags", statusLine("\"+ Tag\" after the album's tags puts the album on one of your Roon tags, or takes it off. Shows with Roon tags on"), tagEditRow, true);
 
   // Playlists: only the profile in use's own (off unless switched on)
   const ownListsCard = card("Playlists", "Which of Roon's playlists Wrapped shows.");

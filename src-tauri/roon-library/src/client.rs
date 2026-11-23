@@ -99,6 +99,7 @@ const SIG_PLAYLIST_ITEMS: &str = "Sooloos.Broker.Api.Playlist::GetItems(Base.Res
 const SIG_PLAYLIST_REMOVE_ITEMS: &str = "Sooloos.Broker.Api.Playlists::RemoveItems(Sooloos.Broker.Api.Playlist, System.Collections.Generic.IEnumerable<Sooloos.Broker.Api.PlaylistItem>)";
 const SIG_ALL_TAGS: &str = "Sooloos.Broker.Api.Library::GetAllTagLites(Sooloos.Broker.Api.Profile, Base.ResultCallback<Sooloos.Broker.Api.DataList<Sooloos.Broker.Api.TagLite>>)";
 const SIG_GET_TAG: &str = "Sooloos.Broker.Api.Library::GetTag(Sooloos.Broker.Api.Profile, Sooloos.Broker.Api.TagBase, Base.ResultCallback<Sooloos.Broker.Api.Tag>)";
+const SIG_EDIT_TAG: &str = "Sooloos.Broker.Api.Library::EditTag(Sooloos.Broker.Api.TagBase, Sooloos.Broker.Api.EditTagParameters, Base.ResultCallback<Sooloos.Broker.Api.EditTagResult>)";
 const SIG_TAG_ITEMS: &str = "Sooloos.Broker.Api.ExplicitTag::GetItems(Sooloos.Broker.Api.TagItemQueryCriteria, Base.ResultCallback<Sooloos.Broker.Api.Query<Sooloos.Broker.Api.TagItem>>)";
 const SIG_LISTEN_LATER: &str = "Sooloos.Broker.Api.Library::GetListenLater(Sooloos.Broker.Api.Profile, System.Collections.Generic.IList<string>, Base.ResultCallback<Sooloos.Broker.Api.DataList<Sooloos.Broker.Api.ListenLaterItem>>)";
 const SIG_LISTEN_LATER_TRACK: &str = "Sooloos.Broker.Api.Library::SetListenLaterState(System.Sooid, Sooloos.Broker.Api.TrackBase, Sooloos.Broker.Api.ListenLaterState, Base.ResultCallback)";
@@ -673,6 +674,8 @@ pub struct TrackEntry {
 #[serde(rename_all = "camelCase")]
 pub struct PlaylistEntry {
     pub item_handle: String,
+    /// The user's Roon tags on the song, A to Z, when the Core sent them with it.
+    pub tags: Vec<TagRef>,
     #[serde(flatten)]
     pub entry: TrackEntry,
 }
@@ -3484,6 +3487,10 @@ impl LibraryClient {
                 let track = g.deref(item.field("Track"))?;
                 Some(PlaylistEntry {
                     item_handle: item.oid.to_string(),
+                    tags: match self.library_track_object(&g, track) {
+                        Some(own) => track_tags(&g, track, own),
+                        None => tags_of(&g, track),
+                    },
                     entry: TrackEntry { handle: track.oid.to_string(), in_library: track.has_field("LibraryTrackId"), track: self.describe_listed(&g, track, profile.as_deref()) },
                 })
             })
@@ -3608,6 +3615,77 @@ impl LibraryClient {
             }
         }
         Ok(keys)
+    }
+
+    /// Puts albums on one of the user's tags, or takes them off it (all by handle): Library::EditTag
+    /// with only the explicit tag's AddAlbums and RemoveAlbums set, so its name, picture and the rest
+    /// stay as they are. Waits a moment for the first album's own list of tags to follow.
+    pub async fn edit_tag_albums(&self, tag: &str, add: &[String], remove: &[String]) -> Result<(), LibraryError> {
+        let tag_oid: u64 = tag.parse().map_err(|_| LibraryError::Unconfirmed("bad tag handle".into()))?;
+        let oids = |handles: &[String]| -> Result<Vec<u64>, LibraryError> { handles.iter().map(|h| h.parse().map_err(|_| LibraryError::Unconfirmed("bad album handle".into()))).collect() };
+        let (add, remove) = (oids(add)?, oids(remove)?);
+        if add.is_empty() && remove.is_empty() {
+            return Ok(());
+        }
+        let (library, name) = {
+            let g = self.inner.graph.lock().unwrap();
+            let Some(t) = g.get(tag_oid) else {
+                return Err(LibraryError::Unconfirmed("unknown tag handle".into()));
+            };
+            if add.iter().chain(&remove).any(|a| g.get(*a).is_none()) {
+                return Err(LibraryError::Unconfirmed("unknown album handle".into()));
+            }
+            (g.first_of_type("Library").map(|o| o.oid), t.str_field("Name").unwrap_or_default().to_string())
+        };
+        let library = library.ok_or_else(|| LibraryError::UnsupportedCore("no Library service in the graph".into()))?;
+        // (a list of objects inside a struct, as the radio's seeds are sent)
+        let ref_list = |oids: &[u64]| -> Vec<u8> {
+            let mut items = Writer::new();
+            items.flex_int(oids.len() as u32);
+            for oid in oids {
+                items.long(*oid);
+            }
+            let mut out = Writer::new();
+            out.integer(items.len() as i32).bytes(items.as_bytes());
+            out.into_bytes()
+        };
+        let mut fields = Vec::new();
+        if !add.is_empty() {
+            fields.push(StructField {
+                name: "System.Collections.Generic.IList<Sooloos.Broker.Api.AlbumBase> Sooloos.Broker.Api.EditExplicitTagParameters::AddAlbums",
+                prop_type: PropertyType::Object,
+                value: ref_list(&add),
+            });
+        }
+        if !remove.is_empty() {
+            fields.push(StructField {
+                name: "System.Collections.Generic.IList<Sooloos.Broker.Api.AlbumBase> Sooloos.Broker.Api.EditExplicitTagParameters::RemoveAlbums",
+                prop_type: PropertyType::Object,
+                value: ref_list(&remove),
+            });
+        }
+        let explicit = self.inner.remoting.inline_struct("Sooloos.Broker.Api.EditExplicitTagParameters", &fields)?;
+        let params = self.inner.remoting.inline_struct(
+            "Sooloos.Broker.Api.EditTagParameters",
+            &[StructField {
+                name: "Sooloos.Broker.Api.EditExplicitTagParameters Sooloos.Broker.Api.EditTagParameters::EditExplicitTag",
+                prop_type: PropertyType::Object,
+                value: explicit,
+            }],
+        )?;
+        let mut args = Writer::new();
+        args.long(tag_oid).bytes(&params);
+        let res = self.inner.remoting.call(library, SIG_EDIT_TAG, args.as_bytes()).await?;
+        println!("[library] EditTag \"{name}\": {} on, {} off, status {:?}, {} bytes back", add.len(), remove.len(), res.status, res.payload.len());
+        if !res.success() {
+            return Err(RemotingError::Failed { method: "Library::EditTag".into(), status: res.status }.into());
+        }
+        let (album, want) = match add.first() {
+            Some(a) => (*a, true),
+            None => (remove[0], false),
+        };
+        self.wait_until(Duration::from_secs(3), |g| g.get(album).is_some_and(|a| tags_of(g, a).iter().any(|t| t.name == name) == want)).await;
+        Ok(())
     }
 
     /// What a tag holds: its albums, artists and songs (Library::GetTag,
