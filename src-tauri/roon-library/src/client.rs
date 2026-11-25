@@ -259,6 +259,9 @@ pub struct AudioQuality {
 pub struct TagRef {
     pub name: String,
     pub handle: String,
+    /// Roon's lasting id for the tag (hex), which tells two tags of one name apart.
+    #[serde(default)]
+    pub tag_id: Option<String>,
 }
 
 /// Roon's genres and the user's Roon tags for a zone's current song (see `playing_labels`): the album's
@@ -3627,15 +3630,16 @@ impl LibraryClient {
         if add.is_empty() && remove.is_empty() {
             return Ok(());
         }
-        let (library, name) = {
+        let (library, name, tag_id) = {
             let g = self.inner.graph.lock().unwrap();
             let Some(t) = g.get(tag_oid) else {
                 return Err(LibraryError::Unconfirmed("unknown tag handle".into()));
             };
+            let tag_id: Option<String> = t.field("TagId").and_then(Value::as_bytes).map(|b| b.iter().map(|x| format!("{x:02x}")).collect());
             if add.iter().chain(&remove).any(|a| g.get(*a).is_none()) {
                 return Err(LibraryError::Unconfirmed("unknown album handle".into()));
             }
-            (g.first_of_type("Library").map(|o| o.oid), t.str_field("Name").unwrap_or_default().to_string())
+            (g.first_of_type("Library").map(|o| o.oid), t.str_field("Name").unwrap_or_default().to_string(), tag_id)
         };
         let library = library.ok_or_else(|| LibraryError::UnsupportedCore("no Library service in the graph".into()))?;
         // (a list of objects inside a struct, as the radio's seeds are sent)
@@ -3684,7 +3688,7 @@ impl LibraryClient {
             Some(a) => (*a, true),
             None => (remove[0], false),
         };
-        self.wait_until(Duration::from_secs(3), |g| g.get(album).is_some_and(|a| tags_of(g, a).iter().any(|t| t.name == name) == want)).await;
+        self.wait_until(Duration::from_secs(3), |g| g.get(album).is_some_and(|a| tags_of(g, a).iter().any(|t| if tag_id.is_some() && t.tag_id.is_some() { t.tag_id == tag_id } else { t.name == name }) == want)).await;
         Ok(())
     }
 
@@ -5635,7 +5639,7 @@ fn tags_of(g: &ObjectGraph, holder: &RoonObject) -> Vec<TagRef> {
         .and_then(|l| l.items.clone())
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|oid| g.get(oid).and_then(|t| t.str_field("Name")).map(|name| TagRef { name: name.to_string(), handle: oid.to_string() }))
+        .filter_map(|oid| g.get(oid).and_then(|t| t.str_field("Name")).map(|name| TagRef { name: name.to_string(), handle: oid.to_string(), tag_id: g.get(oid).and_then(|t| t.field("TagId")).and_then(Value::as_bytes).map(|b| b.iter().map(|x| format!("{x:02x}")).collect()) }))
         .collect();
     tags.sort_by_key(|t| t.name.to_lowercase());
     tags

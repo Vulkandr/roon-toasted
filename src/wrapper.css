@@ -681,6 +681,22 @@ button:disabled {
   display: none;
 }
 
+/* The album's year and the artist's country after their names: in Now Playing's Track piece only, and
+   only when ticked in the layout editor (wrapper.js, loadPlayingExtras) */
+.album-year,
+.artist-country {
+  display: none;
+}
+
+.piece-info.with-year .album-year,
+.piece-info.with-country .artist-country {
+  display: inline;
+  /* (smaller and dimmer than the name they follow) */
+  font-size: 0.78em;
+  font-weight: 400;
+  opacity: 0.6;
+}
+
 /* Album and artist only as wide as their text (otherwise the whole width
    of the piece is a link), lined up the way the piece is aligned */
 .piece-info .album,
@@ -9547,6 +9563,35 @@ body.wrapped-column-moving * {
 .wrapped-tag-menu {
   right: auto;
   left: 0;
+}
+
+/* (its box for finding a tag, shown past ten tags, stays on top while the tags scroll) */
+.wrapped-tag-menu-find {
+  position: sticky;
+  top: -6px;
+  z-index: 1;
+  display: block;
+  box-sizing: border-box;
+  width: calc(100% - 16px);
+  margin: 0 8px 6px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.wrapped-tag-menu-find[hidden] {
+  display: none;
+}
+
+/* (what a tag holds, under its name: only on tags that share a name) */
+.wrapped-tag-menu-holds {
+  display: block;
+  font-size: 11px;
+  opacity: 0.6;
 }
 
 /* The moving bars beside the title of the playing song (wrapper.js, trackEq; the queue's are .queue-eq) */

@@ -346,6 +346,64 @@ function showText(t, a, b) {
   title.textContent = t;
   artist.textContent = a;
   album.textContent = b;
+  // (the album's year and the artist's country, for Now Playing's Track piece)
+  if (a) artist.append(artistCountry);
+  if (b) album.append(albumYear);
+  loadPlayingExtras();
+}
+
+// ----- Now Playing's Track piece: the album's year after its name ("Harsh Generations (2007)") and the
+// country the artist is from after theirs ("Grendel (Netherlands)"), each ticked in the layout editor with
+// the piece selected, off unless ticked. Both come from Roon's library link (the playing album's card, and
+// the artist's facts), asked once per song and only while one of them is ticked; they show in Now Playing
+// only (wrapper.css: .with-year, .with-country on the piece). -----
+const albumYear = document.createElement("span");
+albumYear.className = "album-year";
+const artistCountry = document.createElement("span");
+artistCountry.className = "artist-country";
+const artistCountries = new Map(); // artist handle -> country, or "" when Roon has none
+let playingExtrasKey = "";
+function loadPlayingExtras(again = false) {
+  let want, np, zoneId;
+  try {
+    const info = layout?.pieces?.info;
+    want = { year: !!info?.year, country: !!info?.country };
+    np = zone?.nowPlaying;
+    zoneId = zone?.zoneId;
+    if (!libraryReady) np = null;
+  } catch {
+    // (the layout isn't set up yet this early in the page's start)
+    return;
+  }
+  const key = np && (want.year || want.country) ? `${zoneId}|${np.title}|${np.artist}|${np.album}|${want.year}|${want.country}` : "";
+  if (key === playingExtrasKey && !again) return;
+  if (key !== playingExtrasKey) albumYear.textContent = artistCountry.textContent = "";
+  playingExtrasKey = key;
+  if (!key) return;
+  const still = () => playingExtrasKey === key;
+  const lower = (s) => (s || "").trim().toLowerCase();
+  (async () => {
+    // (the library link can be a moment behind the zone at a song change: asked again until its album
+    // is the one playing)
+    let card = null;
+    for (let tries = 0; tries < 4 && still(); tries++) {
+      card = await invoke("library_playing_album", { zoneId }).catch(() => null);
+      if (card && (!np.album || lower(card.title) === lower(np.album))) break;
+      card = null;
+      await new Promise((r) => setTimeout(r, 1200));
+    }
+    if (!card || !still()) return;
+    if (want.year && card.year) albumYear.textContent = ` (${card.year})`;
+    if (!want.country || !card.performerHandle) return;
+    let country = artistCountries.get(card.performerHandle);
+    if (country === undefined) {
+      country = await invoke("library_artist_facts", { handle: card.performerHandle })
+        .then((f) => f?.country || "")
+        .catch(() => null);
+      if (country != null) artistCountries.set(card.performerHandle, country);
+    }
+    if (still() && country) artistCountry.textContent = ` (${country})`;
+  })();
 }
 
 function showArt(imageKey) {
@@ -2051,6 +2109,10 @@ function layoutStage() {
         el.style.width = `${Math.round(p.w * W)}px`;
         el.style.height = id === "queue" ? `${Math.round((p.h || 0.7) * H)}px` : "";
         if (id === "queue") el.classList.toggle("no-scrollbar", p.scrollbar === false);
+        if (id === "info") {
+          el.classList.toggle("with-year", !!p.year);
+          el.classList.toggle("with-country", !!p.country);
+        }
         if (id === "queue") el.classList.toggle("no-head", p.head === false);
       } else if (kind === "bar") {
         el.classList.toggle("vertical", !!p.vertical);
@@ -3142,6 +3204,9 @@ for (const [key, label] of [[DEFAULT_ICONS, "Lucide"], ...Object.entries(ICON_PA
 }
 const editorVolume = $("#editor-volume");
 const linesSelect = $("#editor-lines");
+// (the Track piece's year after the album and country after the artist: off unless ticked)
+const infoYearCheck = $("#editor-info-year");
+const infoCountryCheck = $("#editor-info-country");
 const editorTextEdge = $("#editor-text-edge");
 const textEdgeSelect = $("#editor-text-edge-select");
 const textEdgeSize = $("#editor-text-edge-size");
@@ -3209,6 +3274,8 @@ function refreshEditor() {
     button.classList.toggle("on", !!text && button.dataset.align === text.align);
   }
   if (text) linesSelect.value = String(text.lines);
+  infoYearCheck.checked = !!text?.year;
+  infoCountryCheck.checked = !!text?.country;
   const withFont = selected && PIECES[selected].text ? layout.pieces[selected] : null;
   editorFont.hidden = !withFont;
   if (withFont) {
@@ -3931,6 +3998,17 @@ linesSelect.addEventListener("change", () => {
   layout.pieces.info.lines = Number(linesSelect.value);
   changed();
 });
+for (const [check, what] of [
+  [infoYearCheck, "year"],
+  [infoCountryCheck, "country"],
+]) {
+  check.addEventListener("change", () => {
+    layout.pieces.info[what] = check.checked;
+    changed();
+    layoutStage();
+    loadPlayingExtras();
+  });
+}
 for (const chip of editorVolume.querySelectorAll(".chip")) {
   chip.addEventListener("click", () => {
     layout.pieces.volume.vertical = chip.dataset.vertical === "true";
@@ -4957,6 +5035,8 @@ function setLibraryStatus(status) {
     loadQueueHistory(true);
     loadDiscoverRatings();
     loadDiveLists();
+    // (Now Playing's year and country, which wait for the library link)
+    loadPlayingExtras();
   }
 }
 
@@ -6940,8 +7020,23 @@ document.addEventListener(
 
 // "+ Tag" on an album's page: a menu of your Roon tags, each with a switch that puts the album on it or
 // takes it off (library.rs, library_tag_album). Roon's own tags only: a smart tag fills itself by its
-// rules. `changed` runs once `card.tags` holds the new list.
+// rules. `changed` runs once `card.tags` holds the new list. The tags the album is on come first, the
+// rest A to Z; past ten tags a box on top finds one by name. Two tags of one name are told apart by
+// Roon's id for them, and each says what it holds under its name.
+const TAG_MENU_FIND_FROM = 10;
 function albumTagMenu(card, changed) {
+  const sameTag = (a, b) => (a.tagId && b.tagId ? a.tagId === b.tagId : a.name === b.name);
+  let finding = "";
+  const find = document.createElement("input");
+  find.type = "search";
+  find.className = "wrapped-tag-menu-find";
+  find.placeholder = "Find a tag";
+  find.setAttribute("aria-label", "Find a tag");
+  const rows = document.createElement("div");
+  find.addEventListener("input", () => {
+    finding = find.value.trim().toLowerCase();
+    paint();
+  });
   const box = document.createElement("span");
   box.className = "wrapped-tag-add";
   const btn = document.createElement("button");
@@ -6954,17 +7049,34 @@ function albumTagMenu(card, changed) {
   let all = null;
   let busy = false;
   const paint = () => {
-    menu.replaceChildren();
-    if (!all) return menu.append(wrappedNote("Loading..."));
-    if (!all.length) return menu.append(wrappedNote("No tags yet. Make one in Roon first."));
-    for (const tag of all) {
-      const on = (card.tags || []).some((t) => t.name === tag.name);
+    if (!all) return menu.replaceChildren(wrappedNote("Loading..."));
+    if (!all.length) return menu.replaceChildren(wrappedNote("No tags yet. Make one in Roon first."));
+    // (the box stays where it is while the rows change, so typing isn't cut off)
+    if (rows.parentElement !== menu) menu.replaceChildren(find, rows);
+    find.hidden = all.length <= TAG_MENU_FIND_FROM;
+    rows.replaceChildren();
+    const isOn = (tag) => (card.tags || []).some((t) => sameTag(t, tag));
+    const twice = (tag) => all.some((o) => o !== tag && o.name.toLowerCase() === tag.name.toLowerCase());
+    const shown = all.filter((t) => !finding || t.name.toLowerCase().includes(finding)).sort((x, y) => isOn(y) - isOn(x));
+    if (!shown.length) rows.append(wrappedNote("No tag by that name."));
+    for (const tag of shown) {
+      const on = isOn(tag);
       const item = document.createElement("button");
       item.className = "wrapped-columns-item";
       item.setAttribute("role", "switch");
       item.setAttribute("aria-checked", String(on));
       const name = document.createElement("span");
       name.textContent = tag.name;
+      if (twice(tag)) {
+        const holds = document.createElement("span");
+        holds.className = "wrapped-tag-menu-holds";
+        holds.textContent = "...";
+        name.append(holds);
+        tagHolds(tag).then((h) => {
+          const of = (n, one, many) => (n ? `${n.toLocaleString()} ${n === 1 ? one : many}` : null);
+          holds.textContent = [of(h.albums, "album", "albums"), of(h.tracks, "song", "songs"), of(h.artists, "artist", "artists")].filter(Boolean).join(", ") || "Empty";
+        });
+      }
       const knob = document.createElement("span");
       knob.className = `wrapped-switch${on ? " on" : ""}`;
       item.append(name, knob);
@@ -6974,10 +7086,12 @@ function albumTagMenu(card, changed) {
         try {
           let now = await invoke("library_tag_album", { tag: tag.handle, album: card.handle, on: !on });
           // (Roon took it but the album's own list hasn't followed yet: what was asked for shows)
-          if (now.some((t) => t.name === tag.name) === on) {
-            now = on ? now.filter((t) => t.name !== tag.name) : [...now, { name: tag.name, handle: tag.handle }].sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: "base" }));
+          if (now.some((t) => sameTag(t, tag)) === on) {
+            now = on ? now.filter((t) => !sameTag(t, tag)) : [...now, { name: tag.name, handle: tag.handle, tagId: tag.tagId }].sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: "base" }));
           }
           card.tags = now;
+          // (what it holds changed: read again the next time it's asked)
+          tagKinds.delete(tagKey(tag));
           changed();
           wrappedToast(on ? `Taken off "${tag.name}"` : `Tagged "${tag.name}"`);
         } catch (err) {
@@ -6986,7 +7100,7 @@ function albumTagMenu(card, changed) {
         busy = false;
         paint();
       });
-      menu.append(item);
+      rows.append(item);
     }
   };
   // (closes on a click anywhere else, or Escape)
@@ -6998,6 +7112,7 @@ function albumTagMenu(card, changed) {
     event.stopPropagation();
     menu.hidden = !menu.hidden;
     if (menu.hidden) return;
+    find.value = finding = "";
     paint();
     try {
       all = (await invoke("library_tags")).filter((t) => !t.kind || t.kind === "explicit");
@@ -7006,6 +7121,7 @@ function albumTagMenu(card, changed) {
       wrappedToast(String(err));
     }
     paint();
+    if (!find.hidden) find.focus();
   });
   document.addEventListener("pointerdown", close, true);
   menu.addEventListener("keydown", close);
