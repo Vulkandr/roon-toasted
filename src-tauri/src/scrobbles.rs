@@ -29,7 +29,7 @@ const USER_AGENT: &str = concat!("RoonToasted/", env!("CARGO_PKG_VERSION"), " (h
 /// Scrobbles a page (Last.fm's most).
 const PAGE: u32 = 200;
 /// Between pages (Last.fm asks for no more than about 5 calls a second).
-const PAUSE: Duration = Duration::from_millis(300);
+const PAUSE: Duration = Duration::from_secs(1);
 /// New scrobbles are looked for after this long.
 const SYNC_EVERY: i64 = 24 * 3_600_000;
 
@@ -245,7 +245,7 @@ pub fn schedule(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(15)).await;
-            if !WrappedSettings::load(&app).lastfm_key.is_empty() {
+            if !crate::lastfm::key(&app).is_empty() {
                 let users: Vec<String> = WrappedSettings::lastfm_all(&app).into_iter().filter(|user| due(&app, user)).collect();
                 if !users.is_empty() {
                     start(&app, users);
@@ -263,7 +263,7 @@ fn emit(app: &AppHandle) {
 /// A rescan (wrapped.rs): these usernames' new scrobbles now, whenever
 /// they were last looked at. Nothing without the Last.fm key.
 pub fn rescan(app: &AppHandle, users: Vec<String>) {
-    if !users.is_empty() && !WrappedSettings::load(app).lastfm_key.is_empty() {
+    if !users.is_empty() && !crate::lastfm::key(app).is_empty() {
         start(app, users);
     }
 }
@@ -281,6 +281,11 @@ fn start(app: &AppHandle, users: Vec<String>) {
             emit(&app);
             if let Err(e) = sync(&app, &user).await {
                 println!("[scrobbles] {user}: {e}");
+                // (a key Last.fm no longer takes is no key: the read rests
+                // without a word here, Wrapped's Settings say it under the key)
+                if crate::lastfm::key(&app).is_empty() {
+                    continue;
+                }
                 let mut s = load(&app, &user);
                 s.error = e;
                 save(&app, &s);
@@ -293,12 +298,13 @@ fn start(app: &AppHandle, users: Vec<String>) {
 }
 
 async fn sync(app: &AppHandle, user: &str) -> Result<(), String> {
-    let settings = WrappedSettings::load(app);
+    // (nothing when Last.fm turned the key away: lastfm.rs)
+    let key = crate::lastfm::key(app);
     let user = user.trim().to_string();
     if user.is_empty() {
         return Err("No Last.fm username for this profile.".into());
     }
-    if settings.lastfm_key.is_empty() {
+    if key.is_empty() {
         return Err("Reading scrobbles needs the Last.fm API key (Wrapped's Settings).".into());
     }
     let mut s = load(app, &user);
@@ -313,7 +319,7 @@ async fn sync(app: &AppHandle, user: &str) -> Result<(), String> {
         let mut fresh: Vec<Scrobble> = Vec::new();
         let mut page = 1;
         loop {
-            let (list, pages, _) = fetch(&client, &user, &settings.lastfm_key, page, Some(newest + 1), None).await?;
+            let (list, pages, _) = fetch(&client, &user, &key, page, Some(newest + 1), None).await?;
             let n = list.len();
             fresh.extend(list);
             if n < PAGE as usize || page >= pages {
@@ -333,11 +339,11 @@ async fn sync(app: &AppHandle, user: &str) -> Result<(), String> {
     // with a new `to`), until a page comes back empty or the count Last.fm
     // gives for the whole history is reached
     if !s.complete {
-        let (_, _, total) = fetch(&client, &user, &settings.lastfm_key, 1, None, None).await?;
+        let (_, _, total) = fetch(&client, &user, &key, 1, None, None).await?;
         let mut page = 0;
         loop {
             let to = s.plays.last().map(|p| p.at / 1000 - 1);
-            let (list, _, _) = fetch(&client, &user, &settings.lastfm_key, 1, None, to).await?;
+            let (list, _, _) = fetch(&client, &user, &key, 1, None, to).await?;
             let n = list.len();
             s.plays.extend(list);
             page += 1;
@@ -414,6 +420,7 @@ async fn fetch_once(client: &reqwest::Client, user: &str, key: &str, page: u32, 
         // (Last.fm's own codes: 8 operation failed, 11 service offline,
         // 16 temporarily unavailable, 29 too many requests)
         let again = matches!(v["error"].as_i64(), Some(8 | 11 | 16 | 29));
+        crate::lastfm::answered(key, v["error"].as_i64().unwrap_or(0), message);
         return Err((format!("Last.fm said: {message}"), again));
     }
     let pages = v["recenttracks"]["@attr"]["totalPages"].as_str().and_then(|p| p.parse().ok()).unwrap_or(1);

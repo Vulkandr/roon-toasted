@@ -13347,6 +13347,8 @@ WRAPPED_PAGES.settings = async function () {
   saveKey.textContent = "Save";
   saveKey.addEventListener("click", async () => {
     await save({ lastfmKey: input.value.trim() });
+    // (a key Last.fm turned away is tried anew once it's saved again)
+    await invoke("lastfm_key_state", { clear: true }).catch(() => null);
     // (the tiers' badges and cards follow the key)
     redrawSettingsInPlace();
   });
@@ -13354,11 +13356,22 @@ WRAPPED_PAGES.settings = async function () {
     if (e.key === "Enter") saveKey.click();
   });
   lastfmRow.append(input, show, saveKey);
+  // A key Last.fm no longer takes (from December 2026 it answers only keys on a Pro account) works as no
+  // key at all (lastfm.rs): this one line under it says so, and nothing else in Wrapped does
+  const lastfmRefused = wrappedNote("", "wrapped-note small wrapped-key-refused");
+  lastfmRefused.hidden = true;
+  invoke("lastfm_key_state", {})
+    .then((st) => {
+      if (!st?.refused) return;
+      lastfmRefused.textContent = `Last.fm no longer accepts this key${st.message ? ` ("${st.message}")` : ""}. Since December 1, 2026 a key has to be on a Last.fm Pro account. Until it works, Wrapped carries on as it does without a key, and tries it again once a day or when you save it.`;
+      lastfmRefused.hidden = false;
+    })
+    .catch(() => {});
   if (!discoveryOn) {
     const key = field("Last.fm API key", keyWords(), pageOf.discovery);
     // No key yet: the same slow glow as Toasted's Core card without a Core
     key.classList.toggle("attention", !wrappedSettings.lastfmKey);
-    key.append(lastfmRow);
+    key.append(lastfmRow, lastfmRefused);
   }
 
   // A tier's setup, folding open and shut under a button: open while the
@@ -13434,7 +13447,7 @@ WRAPPED_PAGES.settings = async function () {
     const lastfmNote = document.createElement("p");
     lastfmNote.className = "wrapped-note small";
     lastfmNote.append(...keyWords());
-    lastfmSection.append(lastfmTitle, lastfmNote, lastfmRow);
+    lastfmSection.append(lastfmTitle, lastfmNote, lastfmRow, lastfmRefused);
     lastfmBox.append(lastfmSection);
     // Scan all: the history's new plays, the library's artists, then the
     // tags for them (the left column has each on its own)

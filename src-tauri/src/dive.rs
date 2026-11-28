@@ -292,7 +292,7 @@ async fn brief(app: &AppHandle, client: &LibraryClient, picks: &[DivePick], text
 
 async fn brief_fresh(app: &AppHandle, client: &LibraryClient, picks: &[DivePick], text: &str) -> String {
     let settings = WrappedSettings::load(app);
-    let key = settings.lastfm_key.trim().to_string();
+    let key = crate::lastfm::key(app);
     let discogs = settings.discogs_token.trim().to_string();
     let mut out = String::new();
     if !picks.is_empty() {
@@ -1692,7 +1692,7 @@ async fn build(app: &AppHandle, picks: Vec<DivePick>, text: &str, plan: &DivePla
         note(format!("follows \"{}\" ({} songs)", list.name, list.songs.len()));
     }
     let settings = WrappedSettings::load(app);
-    let key = settings.lastfm_key.trim().to_string();
+    let key = crate::lastfm::key(app);
     let discogs = settings.discogs_token.trim().to_string();
     let fold = crate::discover::fold;
     // The picks' artists (as the new artists' "not these", and their Roon

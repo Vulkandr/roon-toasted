@@ -21,7 +21,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::discover::{fold, TasteArtist};
 use crate::library::Library;
-use crate::wrapped::{now_ms, read_json, write_json, WrappedSettings};
+use crate::wrapped::{now_ms, read_json, write_json};
 
 /// The artists are looked for again after this long.
 const ARTISTS_EVERY: i64 = 14 * 86_400_000;
@@ -224,7 +224,7 @@ async fn build(app: &AppHandle) -> Result<HomeData, String> {
     // the link meanwhile)
     let _hold = crate::library::hold_link();
     let client = app.state::<Library>().client().ok_or("Not connected to the Roon Core's library yet.")?;
-    let key = WrappedSettings::load(app).lastfm_key;
+    let key = crate::lastfm::key(app);
     let started = std::time::Instant::now();
     let tick = |text: String| progress(app, text);
     let (favorites, suggested) = crate::discover::home_taste(app, &client, &key, ARTISTS + 10, &tick).await?;

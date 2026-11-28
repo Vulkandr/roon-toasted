@@ -683,6 +683,16 @@ button:disabled {
 
 /* The album's year and the artist's country after their names: in Now Playing's Track piece only, and
    only when ticked in the layout editor (wrapper.js, loadPlayingExtras) */
+/* Under the Last.fm key in Wrapped's Settings: Last.fm turned the key away */
+.llm-section .wrapped-note.small.wrapped-key-refused,
+.wrapped-note.small.wrapped-key-refused {
+  color: #e0a458;
+}
+
+.wrapped-key-refused[hidden] {
+  display: none;
+}
+
 .album-year,
 .artist-country {
   display: none;

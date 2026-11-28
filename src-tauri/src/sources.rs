@@ -289,6 +289,7 @@ async fn lastfm_info(client: &reqwest::Client, params: &[(&str, &str)], key: &st
     let res = client.get("https://ws.audioscrobbler.com/2.0/").query(&query).send().await.map_err(|e| e.to_string())?;
     let body: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
     if body.get("error").is_some() {
+        crate::lastfm::answered(key, body["error"].as_i64().unwrap_or(0), body["message"].as_str().unwrap_or(""));
         return Err(body["message"].as_str().unwrap_or("Last.fm error").to_string());
     }
     let mut v = &body;

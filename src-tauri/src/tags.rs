@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::wrapped::{read_json, write_json, HistoryArtist, LibraryCopy, Wrapped, WrappedSettings};
+use crate::wrapped::{read_json, write_json, HistoryArtist, LibraryCopy, Wrapped};
 use tauri::Emitter;
 
 const KEEP_FOR_MS: i64 = 90 * 86_400_000;
@@ -410,6 +410,7 @@ async fn lastfm_top_tags(client: &reqwest::Client, name: &str, key: &str) -> Res
         .map_err(|e| e.to_string())?;
     let body: LastfmTopTags = res.json().await.map_err(|e| e.to_string())?;
     if let Some(code) = body.error {
+        crate::lastfm::answered(key, code as i64, body.message.as_deref().unwrap_or(""));
         return Err(body.message.unwrap_or_else(|| format!("error {code}")));
     }
     let tags = body.toptags.map(|t| t.tag).unwrap_or_default();
@@ -425,7 +426,7 @@ async fn lastfm_top_tags(client: &reqwest::Client, name: &str, key: &str) -> Res
 /// titles): the artist page's Popular. Empty without a key, or when
 /// Last.fm can't be reached or doesn't know the artist.
 pub async fn lastfm_top_tracks(app: &AppHandle, name: &str) -> Vec<String> {
-    let key = WrappedSettings::load(app).lastfm_key;
+    let key = crate::lastfm::key(app);
     if key.is_empty() || name.trim().is_empty() {
         return Vec::new();
     }
@@ -439,6 +440,10 @@ pub async fn lastfm_top_tracks(app: &AppHandle, name: &str) -> Vec<String> {
         .await;
     let Ok(res) = res else { return Vec::new() };
     let Ok(body) = res.json::<serde_json::Value>().await else { return Vec::new() };
+    if let Some(code) = body["error"].as_i64() {
+        crate::lastfm::answered(&key, code, body["message"].as_str().unwrap_or(""));
+        return Vec::new();
+    }
     body["toptracks"]["track"]
         .as_array()
         .map(|tracks| tracks.iter().filter_map(|t| t["name"].as_str().map(str::to_string)).collect())
@@ -461,6 +466,7 @@ async fn lastfm_album_top_tags(client: &reqwest::Client, artist: &str, album: &s
         .map_err(|e| e.to_string())?;
     let body: LastfmTopTags = res.json().await.map_err(|e| e.to_string())?;
     if let Some(code) = body.error {
+        crate::lastfm::answered(key, code as i64, body.message.as_deref().unwrap_or(""));
         return Err(body.message.unwrap_or_else(|| format!("error {code}")));
     }
     let tags = body.toptags.map(|t| t.tag).unwrap_or_default();
@@ -498,6 +504,7 @@ async fn lastfm_similar(client: &reqwest::Client, name: &str, key: &str) -> Resu
         .map_err(|e| e.to_string())?;
     let body: LastfmSimilar = res.json().await.map_err(|e| e.to_string())?;
     if let Some(code) = body.error {
+        crate::lastfm::answered(key, code as i64, body.message.as_deref().unwrap_or(""));
         return Err(body.message.unwrap_or_else(|| format!("error {code}")));
     }
     Ok(body
@@ -822,7 +829,7 @@ pub async fn wrapped_artist_tags(app: AppHandle, name: String, place: Option<Str
     if name.trim().is_empty() {
         return Err("No artist name.".into());
     }
-    let key = WrappedSettings::load(&app).lastfm_key;
+    let key = crate::lastfm::key(&app);
     let tags = app.state::<Tags>();
     // (`place`: where Roon says the artist is from, on their page; a
     // namesake from elsewhere is put right there)
@@ -838,7 +845,7 @@ pub async fn wrapped_album_tags(app: AppHandle, artist: String, album: String) -
     if artist.trim().is_empty() || album.trim().is_empty() {
         return Err("No album.".into());
     }
-    let key = WrappedSettings::load(&app).lastfm_key;
+    let key = crate::lastfm::key(&app);
     let tags = app.state::<Tags>();
     let mut own = tags.lookup_album(&app, &artist, &album, &key).await;
     if own.tags.len() < 3 {
@@ -1264,7 +1271,7 @@ pub fn wrapped_tags_fill(app: AppHandle, stop: Option<bool>) -> FillStatus {
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
         let tags = app2.state::<Tags>();
-        let key = WrappedSettings::load(&app2).lastfm_key;
+        let key = crate::lastfm::key(&app2);
         let artists = known_artists(&app2);
         let total = artists.len();
         let mut done = 0;
@@ -1542,7 +1549,7 @@ pub async fn wrapped_similar(
     neighbours_only: Option<bool>,
 ) -> Result<SimilarAnswer, String> {
     let neighbours_only = neighbours_only.unwrap_or(false);
-    let key = WrappedSettings::load(&app).lastfm_key;
+    let key = crate::lastfm::key(&app);
     let tags = app.state::<Tags>();
     let subject = tags.lookup(&app, &artist, &key).await;
     let mut subject_tags = subject.tags.clone();

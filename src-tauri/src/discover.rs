@@ -3075,7 +3075,7 @@ fn status(app: &AppHandle) -> DiscoverStatus {
 /// A build number for the title bar, bumped by hand with each push: it
 /// comes from Rust so it only changes when the app was really rebuilt
 /// (page files reload on their own in a dev build).
-pub const BUILD: u32 = 1315;
+pub const BUILD: u32 = 1316;
 
 /// The build number, for a dev build's title bar only (a release shows
 /// none).
@@ -3156,7 +3156,7 @@ async fn scheduled_lists(app: &AppHandle) {
     }
     let launch = *LAUNCH.get_or_init(now_ms);
     for (slot, which) in [Which::Weekly, Which::Rediscover].into_iter().enumerate() {
-        if which == Which::Weekly && WrappedSettings::load(app).lastfm_key.trim().is_empty() {
+        if which == Which::Weekly && crate::lastfm::key(app).is_empty() {
             continue;
         }
         let discover = app.state::<Discover>();
@@ -3272,7 +3272,7 @@ async fn build(app: &AppHandle, which: Which) -> Result<(), String> {
     // planned reconnect of the link meanwhile)
     let _hold = crate::library::hold_link();
     let client = app.state::<Library>().client().ok_or("Not connected to the Roon Core's library yet.")?;
-    let key = WrappedSettings::load(app).lastfm_key;
+    let key = crate::lastfm::key(app);
     // The latest plays first: what you did with the last lists is in them
     let app2 = app.clone();
     say(&app2, serde_json::json!({ "which": which, "text": "Reading your latest plays from Roon..." }));

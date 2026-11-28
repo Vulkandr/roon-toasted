@@ -43,6 +43,7 @@ mod sources;
 mod hotkeys;
 mod icon;
 mod launch;
+mod lastfm;
 mod library;
 mod livequeue;
 mod companion;
@@ -945,6 +946,7 @@ pub fn run() {
             silenttrack::living_queue_track_check,
             silenttrack::living_queue_track_pick,
             silenttrack::living_queue_track_reveal,
+            lastfm::lastfm_key_state,
             scrobbles::wrapped_scrobbles_status,
             scrobbles::wrapped_scrobbles_sync,
             discover::wrapped_ban_list,
