@@ -6,7 +6,7 @@
       {
         "title": "Changes",
         "items": [
-          ["Last.fm: a key Last.fm no longer accepts", "From December 1, 2026 Last.fm answers Toasted only for a key on a Last.fm Pro account. When Last.fm turns your key away, Toasted now carries on as it does without a key instead of asking again and again, and one line under the key in Wrapped's Settings says so. The key is tried again once a day and when you save it."],
+          ["Last.fm: a key Last.fm no longer accepts", "From December 1, 2026 Last.fm answers Toasted only for a key on a Last.fm Pro account. When Last.fm turns your key away, Toasted now carries on as it does without a key instead of asking again and again, and one line under the key in Wrapped's Settings says so and points to the update that follows: a Toasted with its own Last.fm access built in, so you won't need a key or Pro. The key is tried again once a day and when you save it."],
           ["Last.fm: scrobble history is read more gently", "Toasted waits a second between pages of your scrobble history."]
         ]
       }

@@ -13363,7 +13363,13 @@ WRAPPED_PAGES.settings = async function () {
   invoke("lastfm_key_state", {})
     .then((st) => {
       if (!st?.refused) return;
-      lastfmRefused.textContent = `Last.fm no longer accepts this key${st.message ? ` ("${st.message}")` : ""}. Since December 1, 2026 a key has to be on a Last.fm Pro account. Until it works, Wrapped carries on as it does without a key, and tries it again once a day or when you save it.`;
+      // (before December 1, 2026 a refusal is a mistyped or withdrawn key; from that day on it's most
+      // likely Last.fm's Pro rule, and the way out is the Toasted update that brings its own key)
+      const said = st.message ? ` ("${st.message}")` : "";
+      lastfmRefused.textContent =
+        new Date() >= new Date(2026, 11, 1)
+          ? `Last.fm no longer accepts this key${said}. Since December 1, 2026 a key only works on a Last.fm Pro account. The next Toasted update has its own key built in, so you won't need one. Get it under Settings > General > Updates > Check now. If there's no update yet, it's still being worked on, so please be patient. Until then, Wrapped carries on as it does without a key.`
+          : `Last.fm doesn't accept this key${said}. Check it for a typo and save it again. Until it works, Wrapped carries on as it does without a key.`;
       lastfmRefused.hidden = false;
     })
     .catch(() => {});
