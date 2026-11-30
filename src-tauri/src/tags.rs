@@ -402,15 +402,9 @@ struct LastfmTag {
 }
 
 async fn lastfm_top_tags(client: &reqwest::Client, name: &str, key: &str) -> Result<Vec<Tag>, String> {
-    let res = client
-        .get("https://ws.audioscrobbler.com/2.0/")
-        .query(&[("method", "artist.gettoptags"), ("artist", name), ("api_key", key), ("format", "json"), ("autocorrect", "1")])
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let body: LastfmTopTags = res.json().await.map_err(|e| e.to_string())?;
+    let answer = crate::lastfm::get(client, key, &[("method", "artist.gettoptags"), ("artist", name), ("autocorrect", "1")]).await?;
+    let body: LastfmTopTags = serde_json::from_value(answer).map_err(|e| e.to_string())?;
     if let Some(code) = body.error {
-        crate::lastfm::answered(key, code as i64, body.message.as_deref().unwrap_or(""));
         return Err(body.message.unwrap_or_else(|| format!("error {code}")));
     }
     let tags = body.toptags.map(|t| t.tag).unwrap_or_default();
@@ -433,17 +427,9 @@ pub async fn lastfm_top_tracks(app: &AppHandle, name: &str) -> Vec<String> {
     let Ok(client) = client() else { return Vec::new() };
     // (by the name the outside knows the artist by)
     let name = app.state::<Tags>().asked_as(app, name);
-    let res = client
-        .get("https://ws.audioscrobbler.com/2.0/")
-        .query(&[("method", "artist.gettoptracks"), ("artist", name.as_str()), ("api_key", key.as_str()), ("format", "json"), ("autocorrect", "1"), ("limit", "100")])
-        .send()
-        .await;
-    let Ok(res) = res else { return Vec::new() };
-    let Ok(body) = res.json::<serde_json::Value>().await else { return Vec::new() };
-    if let Some(code) = body["error"].as_i64() {
-        crate::lastfm::answered(&key, code, body["message"].as_str().unwrap_or(""));
+    let Ok(body) = crate::lastfm::get(&client, &key, &[("method", "artist.gettoptracks"), ("artist", name.as_str()), ("autocorrect", "1"), ("limit", "100")]).await else {
         return Vec::new();
-    }
+    };
     body["toptracks"]["track"]
         .as_array()
         .map(|tracks| tracks.iter().filter_map(|t| t["name"].as_str().map(str::to_string)).collect())
@@ -451,22 +437,9 @@ pub async fn lastfm_top_tracks(app: &AppHandle, name: &str) -> Vec<String> {
 }
 
 async fn lastfm_album_top_tags(client: &reqwest::Client, artist: &str, album: &str, key: &str) -> Result<Vec<Tag>, String> {
-    let res = client
-        .get("https://ws.audioscrobbler.com/2.0/")
-        .query(&[
-            ("method", "album.gettoptags"),
-            ("artist", artist),
-            ("album", album),
-            ("api_key", key),
-            ("format", "json"),
-            ("autocorrect", "1"),
-        ])
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let body: LastfmTopTags = res.json().await.map_err(|e| e.to_string())?;
+    let answer = crate::lastfm::get(client, key, &[("method", "album.gettoptags"), ("artist", artist), ("album", album), ("autocorrect", "1")]).await?;
+    let body: LastfmTopTags = serde_json::from_value(answer).map_err(|e| e.to_string())?;
     if let Some(code) = body.error {
-        crate::lastfm::answered(key, code as i64, body.message.as_deref().unwrap_or(""));
         return Err(body.message.unwrap_or_else(|| format!("error {code}")));
     }
     let tags = body.toptags.map(|t| t.tag).unwrap_or_default();
@@ -496,15 +469,10 @@ struct LastfmSimilarArtist {
 }
 
 async fn lastfm_similar(client: &reqwest::Client, name: &str, key: &str) -> Result<Vec<(String, f64)>, String> {
-    let res = client
-        .get("https://ws.audioscrobbler.com/2.0/")
-        .query(&[("method", "artist.getsimilar"), ("artist", name), ("api_key", key), ("format", "json"), ("autocorrect", "1"), ("limit", &SIMILAR_LIMIT.to_string())])
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let body: LastfmSimilar = res.json().await.map_err(|e| e.to_string())?;
+    let limit = SIMILAR_LIMIT.to_string();
+    let answer = crate::lastfm::get(client, key, &[("method", "artist.getsimilar"), ("artist", name), ("autocorrect", "1"), ("limit", &limit)]).await?;
+    let body: LastfmSimilar = serde_json::from_value(answer).map_err(|e| e.to_string())?;
     if let Some(code) = body.error {
-        crate::lastfm::answered(key, code as i64, body.message.as_deref().unwrap_or(""));
         return Err(body.message.unwrap_or_else(|| format!("error {code}")));
     }
     Ok(body

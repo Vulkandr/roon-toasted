@@ -37,3 +37,8 @@ skin-none.bmp
 companion/build/
 companion/*.keystore
 companion/*.jks
+
+# The Last.fm relay: its key and tunnel token (never in the repo), and its counts
+relay/*.env
+relay.env
+relay/data/

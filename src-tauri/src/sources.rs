@@ -285,11 +285,9 @@ fn client() -> Result<reqwest::Client, String> {
 /// markup and the "Read more on Last.fm" link.
 async fn lastfm_info(client: &reqwest::Client, params: &[(&str, &str)], key: &str, path: &[&str]) -> Result<String, String> {
     let mut query: Vec<(&str, &str)> = params.to_vec();
-    query.extend([("api_key", key), ("format", "json"), ("autocorrect", "1")]);
-    let res = client.get("https://ws.audioscrobbler.com/2.0/").query(&query).send().await.map_err(|e| e.to_string())?;
-    let body: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
+    query.push(("autocorrect", "1"));
+    let body = crate::lastfm::get(client, key, &query).await?;
     if body.get("error").is_some() {
-        crate::lastfm::answered(key, body["error"].as_i64().unwrap_or(0), body["message"].as_str().unwrap_or(""));
         return Err(body["message"].as_str().unwrap_or("Last.fm error").to_string());
     }
     let mut v = &body;

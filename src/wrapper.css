@@ -683,6 +683,17 @@ button:disabled {
 
 /* The album's year and the artist's country after their names: in Now Playing's Track piece only, and
    only when ticked in the layout editor (wrapper.js, loadPlayingExtras) */
+/* A key of the user's own, under "Use my own key" in the Advanced card */
+.advanced-own-key {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.advanced-own-key[hidden] {
+  display: none;
+}
+
 /* Under the Last.fm key in Wrapped's Settings: Last.fm turned the key away */
 .llm-section .wrapped-note.small.wrapped-key-refused,
 .wrapped-note.small.wrapped-key-refused {
@@ -8394,6 +8405,13 @@ body > .wrapped-toast {
   place-items: center;
   color: var(--muted);
   cursor: help;
+}
+
+/* (the same mark after a row's name) */
+.settings-card-row-name.with-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .settings-card-info svg {

@@ -199,9 +199,14 @@ const GENERAL_NAMES: [&str; 5] = ["pageSize", "sideMenu", "genres", "similarBy",
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WrappedSettings {
-    /// The user's own Last.fm API key (last.fm/api/account/create); without
-    /// it only MusicBrainz is asked for tags.
+    /// The user's own Last.fm API key, optional (it needs a Last.fm Pro
+    /// account since December 2026): used in place of Toasted's own access
+    /// while Last.fm takes it (lastfm.rs).
     pub lastfm_key: String,
+    /// Whether Last.fm is asked at all (Wrapped's Settings, Advanced). On by
+    /// default; off, only MusicBrainz is asked for tags, as it was without
+    /// a key before Toasted had access of its own.
+    pub lastfm_on: bool,
     /// The Last.fm username of the profile in use, optional: its scrobbles
     /// fill in the listening from before Roon's history (scrobbles.rs).
     /// As `load` gives it, this is worked out from the two maps below;
@@ -342,6 +347,7 @@ impl Default for WrappedSettings {
     fn default() -> Self {
         WrappedSettings {
             lastfm_key: String::new(),
+            lastfm_on: true,
             lastfm_user: String::new(),
             lastfm_users: HashMap::new(),
             lastfm_roon: HashMap::new(),

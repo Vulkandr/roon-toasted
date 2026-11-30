@@ -1,0 +1,42 @@
+# The relay and its Cloudflare tunnel, side by side.
+#
+# Two files beside this one hold the secrets and are NOT in the repo:
+#   relay.env    LASTFM_KEY=...          (the Last.fm API key)
+#   tunnel.env   TUNNEL_TOKEN=...        (from the tunnel's page in Cloudflare)
+#
+# The relay's own port (8787) is not published at all: only the tunnel
+# container reaches it, over the network the two share. In the tunnel's
+# settings the public hostname points at  http://toasted-relay:8787
+#
+# The status page (8788) is published on the server's home network address
+# only. Never add a public hostname for it.
+#
+# The data folder: make it yourself before the first start and give it to
+# the user the relay runs as (node, 1000:1000, unless "user:" says another):
+#   mkdir data && chown 1000:1000 data
+# Docker makes a missing folder as root, and the relay then can't save its
+# counts: it keeps running, but the counts start at zero after a restart.
+
+services:
+  toasted-relay:
+    build: .
+    container_name: toasted-relay
+    restart: unless-stopped
+    env_file: relay.env
+    volumes:
+      - ./data:/data
+    ports:
+      - "${STATUS_BIND:-127.0.0.1}:8788:8788"
+    networks: [toasted]
+
+  toasted-tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: toasted-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    env_file: tunnel.env
+    networks: [toasted]
+    depends_on: [toasted-relay]
+
+networks:
+  toasted:

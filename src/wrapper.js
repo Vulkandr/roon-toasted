@@ -9742,7 +9742,7 @@ function paintHome(holder, status, ticket) {
   const empty = !status.artists.length && !status.newFromFavorites.length && !status.newFromSuggested.length;
   if (status.error && empty) rows.append(wrappedNote(status.error, "wrapped-note error"));
   else if (empty && !status.building) {
-    rows.append(wrappedNote(wrappedSettings?.lastfmKey ? "Nothing to show yet: play some music and come back." : "Artists for you need a Last.fm key (Settings, tier 1); new albums come from your listening history."));
+    rows.append(wrappedNote(lastfmOn() ? "Nothing to show yet: play some music and come back." : "Artists for you need Last.fm, which is switched off (Wrapped's Settings, General, Advanced); new albums come from your listening history."));
   }
   const albumItem = (a) => ({
     albumId: a.albumId,
@@ -10779,7 +10779,7 @@ function wrappedArtistTracks(box, card, ticket) {
     const list = await load(tab);
     if (ticket !== wrappedTicket || tab !== artistTracksTab) return;
     const WORDS = {
-      popular: list.by === "lastfm" ? "" : "In Roon's own order: Last.fm doesn't list these songs, or no Last.fm key is set (Wrapped's Settings).",
+      popular: list.by === "lastfm" ? "" : "In Roon's own order: Last.fm doesn't list these songs, or Last.fm is switched off (Wrapped's Settings, General, Advanced).",
       library: "",
     };
     const none = { popular: "Roon offers no songs for this artist.", library: "None of this artist's songs is in your library copy." };
@@ -13317,16 +13317,8 @@ WRAPPED_PAGES.settings = async function () {
   discoveryRow.append(onOff, liveBox);
   discovery.append(discoveryRow);
 
-  // The Last.fm key: inside Tier 1 while Wrapped Discovery is on (it's what
-  // switches tier 1 on), on its own otherwise (Similar and the radio use it
-  // too)
-  const keyWords = () => [
-    'Tags like "melodic death metal" and "viking metal" come from Last.fm\'s listeners; Roon\'s own genres stop at "Death Metal". A key is free: ',
-    link("https://www.last.fm/api/account/create", "create one here"),
-    " (any name and description will do, ignore the rest; ",
-    link("https://www.last.fm/api/accounts", "your existing keys"),
-    "). Without one, only MusicBrainz is asked.",
-  ];
+  // A Last.fm key of the user's own: optional since Toasted has access of its own (lastfm.rs), and only
+  // of use with a Last.fm Pro account. It sits in the Advanced card on General, behind "Use my own key".
   const lastfmRow = document.createElement("div");
   lastfmRow.className = "wrapped-setting-row";
   const input = document.createElement("input");
@@ -13349,36 +13341,27 @@ WRAPPED_PAGES.settings = async function () {
     await save({ lastfmKey: input.value.trim() });
     // (a key Last.fm turned away is tried anew once it's saved again)
     await invoke("lastfm_key_state", { clear: true }).catch(() => null);
-    // (the tiers' badges and cards follow the key)
     redrawSettingsInPlace();
   });
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") saveKey.click();
   });
   lastfmRow.append(input, show, saveKey);
-  // A key Last.fm no longer takes (from December 2026 it answers only keys on a Pro account) works as no
-  // key at all (lastfm.rs): this one line under it says so, and nothing else in Wrapped does
+  // A key of the user's that Last.fm turns away falls back to Toasted's own access: this line under it
+  // says so (lastfm.rs)
   const lastfmRefused = wrappedNote("", "wrapped-note small wrapped-key-refused");
   lastfmRefused.hidden = true;
   invoke("lastfm_key_state", {})
     .then((st) => {
       if (!st?.refused) return;
-      // (before December 1, 2026 a refusal is a mistyped or withdrawn key; from that day on it's most
-      // likely Last.fm's Pro rule, and the way out is the Toasted update that brings its own key)
       const said = st.message ? ` ("${st.message}")` : "";
       lastfmRefused.textContent =
-        new Date() >= new Date(2026, 11, 1)
-          ? `Last.fm no longer accepts this key${said}. Since December 1, 2026 a key only works on a Last.fm Pro account. The next Toasted update has its own key built in, so you won't need one. Get it under Settings > General > Updates > Check now. If there's no update yet, it's still being worked on, so please be patient. Until then, Wrapped carries on as it does without a key.`
-          : `Last.fm doesn't accept this key${said}. Check it for a typo and save it again. Until it works, Wrapped carries on as it does without a key.`;
+        st.using === "shared"
+          ? `Last.fm doesn't accept this key${said}, so Toasted is using its own Last.fm access instead. Nothing for you to do. A key of your own only works with a Last.fm Pro account.`
+          : `Last.fm doesn't accept this key${said}. A key of your own only works with a Last.fm Pro account.`;
       lastfmRefused.hidden = false;
     })
     .catch(() => {});
-  if (!discoveryOn) {
-    const key = field("Last.fm API key", keyWords(), pageOf.discovery);
-    // No key yet: the same slow glow as Toasted's Core card without a Core
-    key.classList.toggle("attention", !wrappedSettings.lastfmKey);
-    key.append(lastfmRow, lastfmRefused);
-  }
 
   // A tier's setup, folding open and shut under a button: open while the
   // tier isn't working yet, folded once it is; kept as it was while the
@@ -13435,29 +13418,18 @@ WRAPPED_PAGES.settings = async function () {
       card.append(head, wrappedNote(text, "wrapped-note small"));
       return card;
     };
-    const hasKey = !!wrappedSettings.lastfmKey;
+    // (Toasted has its own Last.fm access, so tier 1 works without any setup; off only when Last.fm is
+    // switched off under General, Advanced)
+    const fmOn = lastfmOn();
     const tagsCard = tier(
       1,
       "Tags",
-      "Artists your favorites' listeners also play, kept to the ones whose Last.fm genre tags sound like the artist they came from. Needs a Last.fm key (free).",
-      hasKey ? "Activated" : "Needs a key",
-      hasKey ? "on" : "setup",
+      fmOn
+        ? "Artists your favorites' listeners also play, kept to the ones whose Last.fm genre tags sound like the artist they came from. Nothing to set up."
+        : "Artists your favorites' listeners also play, kept to the ones whose Last.fm genre tags sound like the artist they came from. Last.fm is switched off (General, Advanced), so this tier rests.",
+      fmOn ? "Activated" : "Last.fm is off",
+      fmOn ? "on" : "setup",
     );
-    const lastfmBox = document.createElement("div");
-    lastfmBox.className = "llm-setup";
-    const lastfmSection = document.createElement("div");
-    lastfmSection.className = "llm-section";
-    const lastfmTitle = document.createElement("div");
-    lastfmTitle.className = "llm-section-title";
-    lastfmTitle.textContent = "Last.fm API key";
-    const lastfmNote = document.createElement("p");
-    lastfmNote.className = "wrapped-note small";
-    lastfmNote.append(...keyWords());
-    lastfmSection.append(lastfmTitle, lastfmNote, lastfmRow, lastfmRefused);
-    lastfmBox.append(lastfmSection);
-    // Scan all: the history's new plays, the library's artists, then the
-    // tags for them (the left column has each on its own)
-    const [lastfmToggle, lastfmFold] = setupFold("lastfm", hasKey, lastfmBox);
     const scanRow = document.createElement("div");
     scanRow.className = "wrapped-setting-row tier-actions";
     const scan = document.createElement("button");
@@ -13503,8 +13475,8 @@ WRAPPED_PAGES.settings = async function () {
       }
       scan.disabled = false;
     });
-    scanRow.append(lastfmToggle, scan, scanText);
-    tagsCard.append(scanRow, lastfmFold);
+    scanRow.append(scan, scanText);
+    tagsCard.append(scanRow);
     // Ollama on this PC, in three steps (install, a model, a test), each
     // ticked off once it's done; ollama.rs does the work and reports back
     const ollamaSteps = () => {
@@ -14305,7 +14277,16 @@ WRAPPED_PAGES.settings = async function () {
     h.className = "settings-card-row-name";
     h.textContent = name;
     text.append(h);
-    if (status && tipOnly) {
+    if (status && tipOnly === "icon") {
+      // (the words behind an info mark after the name, as a card's own title has them)
+      const info = document.createElement("span");
+      info.className = "settings-card-info";
+      info.innerHTML = INFO_ICON;
+      hoverTip(info, status.textContent);
+      h.classList.add("with-info");
+      h.append(info);
+      status = null;
+    } else if (status && tipOnly) {
       hoverTip(h, status.textContent);
       status = null;
     }
@@ -15431,6 +15412,53 @@ WRAPPED_PAGES.settings = async function () {
 
   // General opens with the tiers that are working, at a glance (each
   // one's own words on hover; a click goes to their page)
+  // Advanced: Last.fm on or off, and a key of the user's own in place of Toasted's access
+  const advancedCard = card("Advanced", "Things most people can leave as they are.");
+  const fmRow = document.createElement("div");
+  fmRow.className = "wrapped-tabs small";
+  for (const [value, label] of [
+    [false, "Off"],
+    [true, "On"],
+  ]) {
+    const pill = document.createElement("button");
+    pill.className = `wrapped-tab${lastfmOn() === value ? " selected" : ""}`;
+    pill.textContent = label;
+    pill.addEventListener("click", async () => {
+      if (lastfmOn() === value) return;
+      await save({ lastfmOn: value });
+      // (tier 1's badge and the notes that speak of Last.fm follow it)
+      redrawSettingsInPlace();
+    });
+    fmRow.append(pill);
+  }
+  cardRow(
+    advancedCard,
+    "Use Last.fm",
+    statusLine(
+      "Genre tags, similar artists, Popular songs and your scrobble history come from Last.fm. Toasted asks through a small server of its own, which holds the key Last.fm requires. That server counts requests and roughly how many installs use it, and keeps no record of what was asked or who asked. Off: Last.fm isn't asked at all, and tags come from MusicBrainz only.",
+    ),
+    fmRow,
+    "icon",
+  );
+  const ownKeyBox = document.createElement("div");
+  ownKeyBox.className = "advanced-own-key";
+  const ownKeyNote = wrappedNote("", "wrapped-note small");
+  ownKeyNote.append(
+    "With a Last.fm Pro account you can have Toasted ask Last.fm directly with your own API key (",
+    link("https://www.last.fm/api/accounts", "your keys"),
+    "). Without Pro, Last.fm turns the key away and Toasted uses its own access.",
+  );
+  ownKeyBox.append(ownKeyNote, lastfmRow, lastfmRefused);
+  if (settingsFolds.ownKey === undefined) settingsFolds.ownKey = !!wrappedSettings.lastfmKey;
+  ownKeyBox.hidden = !settingsFolds.ownKey;
+  const ownKeyToggle = button(settingsFolds.ownKey ? "Hide" : "Use my own key", () => {
+    settingsFolds.ownKey = !settingsFolds.ownKey;
+    ownKeyBox.hidden = !settingsFolds.ownKey;
+    ownKeyToggle.textContent = settingsFolds.ownKey ? "Hide" : "Use my own key";
+  });
+  cardRow(advancedCard, "Last.fm key", statusLine(wrappedSettings.lastfmKey ? "Your own key is set" : "Toasted's own access. Nothing to set up"), ownKeyToggle);
+  advancedCard.append(ownKeyBox);
+
   const tiersCard = card("Wrapped Discovery", "The tiers that pick your Discover lists. Each adds to the one before it; set them up on the Wrapped Discovery page.");
   // (the same strip as Deep Dive's: a light, the tier and what it does;
   // green with everything it uses, yellow with a part missing, dark while
@@ -15944,13 +15972,23 @@ const TIER_WORDS = {
 };
 const TIER_FIXED = { weekly: [1], dive: [1, 2] };
 const tierSetting = (which, n) => (which === "dive" ? "diveTier3" : `weeklyTier${n}`);
-// What an on tier still lacks: tier 1 a Last.fm key, tier 2 a Discogs token
+// Whether Last.fm is asked at all (Wrapped's Settings, General, Advanced; on unless switched off). No key
+// is needed for it: Toasted has access of its own (lastfm.rs).
+function lastfmOn() {
+  try {
+    return wrappedSettings?.lastfmOn !== false;
+  } catch {
+    // (asked before the settings are read, early in the page's start)
+    return true;
+  }
+}
+// What an on tier still lacks: tier 1 Last.fm switched on, tier 2 a Discogs token
 function tierMissing(n, which) {
   const s = wrappedSettings || {};
-  if (n === 1 && !s.lastfmKey?.trim()) {
+  if (n === 1 && !lastfmOn()) {
     return which === "dive"
-      ? "Missing: a Last.fm key (free, in Settings), for the listeners of your picks' artists. New artists come from tier 2 alone without it."
-      : "Missing: a Last.fm key (free, in Settings). Discover Weekly finds new artists through Last.fm's listeners, so it can't be built without one.";
+      ? "Missing: Last.fm, which is switched off (Settings, General, Advanced), for the listeners of your picks' artists. New artists come from tier 2 alone without it."
+      : "Missing: Last.fm, which is switched off (Settings, General, Advanced). Discover Weekly finds new artists through Last.fm's listeners, so it can't be built without it.";
   }
   if (n === 2 && !s.discogsToken?.trim()) return "Missing: a Discogs token (in Settings), for Discogs' styles of each album. It works without one, but the picks are smarter with it.";
   return null;
@@ -16624,9 +16662,9 @@ async function wrappedOutsideTags(holder, name, ticket, album, facts) {
     note.textContent =
       tags.fromLastfm || tags.fromMusicbrainz
         ? "No outside tags for this artist."
-        : wrappedSettings?.lastfmKey
+        : lastfmOn()
           ? "Couldn't reach Last.fm or MusicBrainz."
-          : "Add a Last.fm key in Wrapped's settings for richer tags.";
+          : "Switch Last.fm on in Wrapped's Settings (General, Advanced) for richer tags.";
     holder.append(note);
     return;
   }

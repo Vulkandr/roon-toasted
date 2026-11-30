@@ -2132,7 +2132,7 @@ async fn hear_batch(
 
 async fn pick_weekly(app: &AppHandle, client: &LibraryClient, key: &str, recently: &HashSet<String>, said: &Feedback, ctx: &Context, requests: &[Request], progress: &impl Fn(String)) -> Result<Picked, String> {
     if key.is_empty() {
-        return Err("Discover Weekly needs a Last.fm key (Wrapped's Settings): it finds new artists through Last.fm's listeners.".into());
+        return Err("Discover Weekly needs Last.fm, which is switched off or not answering right now (Wrapped's Settings, General, Advanced): it finds new artists through Last.fm's listeners.".into());
     }
     progress("Reading your listening...".into());
     let now = now_ms();
@@ -3075,7 +3075,7 @@ fn status(app: &AppHandle) -> DiscoverStatus {
 /// A build number for the title bar, bumped by hand with each push: it
 /// comes from Rust so it only changes when the app was really rebuilt
 /// (page files reload on their own in a dev build).
-pub const BUILD: u32 = 1317;
+pub const BUILD: u32 = 1318;
 
 /// The build number, for a dev build's title bar only (a release shows
 /// none).

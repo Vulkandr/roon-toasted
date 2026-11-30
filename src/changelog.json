@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.8.2",
+    "date": "2026-11-30",
+    "sections": [
+      {
+        "title": "What's new",
+        "items": [
+          ["Last.fm works without a key", "Toasted now has its own Last.fm access, so genre tags, similar artists, Popular songs, Discover Weekly and your scrobble history work without you entering a key, and without Last.fm Pro. It's on from the start. Toasted asks through a small server of its own that holds the key Last.fm requires; that server counts requests and keeps no record of what was asked or who asked. Off switch: Wrapped's Settings > General > Advanced > Use Last.fm."],
+          ["Last.fm: your own key is optional", "If you have Last.fm Pro you can still use your own key: Use my own key, in the same Advanced card. A key Last.fm turns away falls back to Toasted's own access, and a line under the key says so."]
+        ]
+      }
+    ]
+  },
+  {
     "version": "1.8.1",
     "date": "2026-11-28",
     "sections": [

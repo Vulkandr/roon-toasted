@@ -305,7 +305,7 @@ async fn sync(app: &AppHandle, user: &str) -> Result<(), String> {
         return Err("No Last.fm username for this profile.".into());
     }
     if key.is_empty() {
-        return Err("Reading scrobbles needs the Last.fm API key (Wrapped's Settings).".into());
+        return Err("Last.fm is switched off or not answering right now (Wrapped's Settings, General, Advanced).".into());
     }
     let mut s = load(app, &user);
     s.user = user.clone();
@@ -396,8 +396,6 @@ async fn fetch_once(client: &reqwest::Client, user: &str, key: &str, page: u32, 
     let mut query: Vec<(&str, String)> = vec![
         ("method", "user.getrecenttracks".into()),
         ("user", user.into()),
-        ("api_key", key.into()),
-        ("format", "json".into()),
         ("limit", limit),
         ("page", page_s),
     ];
@@ -407,20 +405,13 @@ async fn fetch_once(client: &reqwest::Client, user: &str, key: &str, page: u32, 
     if let Some(to) = to {
         query.push(("to", to.to_string()));
     }
-    let v: serde_json::Value = client
-        .get("https://ws.audioscrobbler.com/2.0/")
-        .query(&query)
-        .send()
-        .await
-        .map_err(|e| (format!("Last.fm couldn't be reached: {e}"), true))?
-        .json()
-        .await
-        .map_err(|e| (format!("Last.fm's answer couldn't be read: {e}"), true))?;
+    let query: Vec<(&str, &str)> = query.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    // (with the user's own key or through Toasted's own access: lastfm.rs)
+    let v = crate::lastfm::get(client, key, &query).await.map_err(|e| (e, true))?;
     if let Some(message) = v["message"].as_str() {
         // (Last.fm's own codes: 8 operation failed, 11 service offline,
         // 16 temporarily unavailable, 29 too many requests)
         let again = matches!(v["error"].as_i64(), Some(8 | 11 | 16 | 29));
-        crate::lastfm::answered(key, v["error"].as_i64().unwrap_or(0), message);
         return Err((format!("Last.fm said: {message}"), again));
     }
     let pages = v["recenttracks"]["@attr"]["totalPages"].as_str().and_then(|p| p.parse().ok()).unwrap_or(1);
