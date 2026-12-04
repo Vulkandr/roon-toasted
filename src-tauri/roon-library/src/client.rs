@@ -1381,7 +1381,7 @@ impl LibraryClient {
             in_library: library_track_id.is_some(),
             favorite: read_state(state_obj.field("IsFavorite"), profile.as_deref()),
             banned: read_state(state_obj.field("IsBanned"), profile.as_deref()),
-            source: match track.field("Source").and_then(Value::as_int) {
+            source: match content_source(track) {
                 Some(1) => Some("local"),
                 Some(_) => Some("streaming"),
                 None => None,
@@ -1920,6 +1920,38 @@ impl LibraryClient {
     pub async fn artist_by_id(&self, performer_id: u64) -> Result<ArtistCard, LibraryError> {
         let oid = self.fetch_by_id(SIG_GET_PERFORMER_LITE, performer_id, "artist").await?;
         self.artist_card(&oid.to_string()).ok_or_else(|| LibraryError::Unconfirmed(format!("artist {performer_id} vanished")))
+    }
+
+    /// An object's fields as the Core sent them, with the objects it points to one level down
+    /// (for finding out what a field means; the dev build's `library_debug_object`).
+    pub fn debug_object(&self, handle: &str) -> Option<String> {
+        let oid: u64 = handle.parse().ok()?;
+        let g = self.inner.graph.lock().unwrap();
+        let o = g.get(oid)?;
+        let short = |name: &str| name.rsplit("::").next().unwrap_or(name).to_string();
+        let mut out = format!("{} #{}
+", o.type_name, o.oid);
+        let mut names: Vec<&String> = o.fields.keys().collect();
+        names.sort_by_key(|n| short(n));
+        for name in names {
+            let v = &o.fields[name];
+            out.push_str(&format!("  {}: {:?}
+", short(name), v));
+            if let Value::Ref(id) = v {
+                if let Some(child) = g.get(*id) {
+                    out.push_str(&format!("    -> {} items {:?}
+", child.type_name, child.items.as_ref().map(|i| i.len())));
+                    let mut inner: Vec<&String> = child.fields.keys().collect();
+                    inner.sort_by_key(|n| short(n));
+                    for n in inner {
+                        let text = format!("{:?}", child.fields[n]);
+                        out.push_str(&format!("      {}: {}
+", short(n), text.chars().take(160).collect::<String>()));
+                    }
+                }
+            }
+        }
+        Some(out)
     }
 
     /// An album object's current state by its handle.
@@ -5627,7 +5659,7 @@ fn describe_album_card(g: &ObjectGraph, a: &RoonObject, profile: Option<&[u8]>) 
         in_library: album_in_library(a),
         favorite: read_state(a.field("IsFavorite"), profile),
         banned: read_state(a.field("IsBanned"), profile),
-        source: source_name(a.field("Source").and_then(Value::as_int)),
+        source: source_name(content_source(a)),
         tags: tags_of(g, a),
     }
 }
@@ -5660,13 +5692,19 @@ fn track_tags(g: &ObjectGraph, track: &RoonObject, library_track: &RoonObject) -
 }
 
 /// Whether Roon shows this song as "Unavailable": the Core marks it deleted (its file is gone), or sent it
-/// whole without IsAvailable (a flag that is false is left out; only counted where the song's type has the
-/// member at all, and the song came with its title).
+/// whole without IsAvailable or without IsPlayable (a flag that is false is left out; only counted where the
+/// song's type has the member at all, and the song came with its title).
+/// A song its streaming service dropped keeps IsAvailable: it stays in the library, with no IsPlayable and no
+/// sample rate or bit depth, its format only the service's name (seen 2026-12-03 on an album Qobuz lost).
 fn track_unavailable(g: &ObjectGraph, t: &RoonObject) -> bool {
     if t.field("IsDeleted").and_then(Value::as_bool) == Some(true) {
         return true;
     }
-    t.has_field("Title") && !t.has_field("IsAvailable") && g.types.get(&t.type_id).is_some_and(|d| d.members.iter().any(|m| m.name.ends_with("::IsAvailable")))
+    if !t.has_field("Title") {
+        return false;
+    }
+    let missing = |flag: &str| !t.has_field(flag) && g.types.get(&t.type_id).is_some_and(|d| d.members.iter().any(|m| m.name.ends_with(&format!("::{flag}"))));
+    missing("IsAvailable") || missing("IsPlayable")
 }
 
 fn describe_library_track(g: &ObjectGraph, t: &RoonObject, profile: Option<&[u8]>) -> LibraryTrack {
@@ -5691,7 +5729,7 @@ fn describe_library_track(g: &ObjectGraph, t: &RoonObject, profile: Option<&[u8]
         favorite: read_state(t.field("IsFavorite"), profile),
         hearted_by: state_profiles(t.field("IsFavorite")),
         banned_by: state_profiles(t.field("IsBanned")),
-        source: source_name(t.field("Source").and_then(Value::as_int)),
+        source: source_name(content_source(t)),
         added_at: ["ImportDate", "DateAdded", "AddedDate", "ImportTime"]
             .iter()
             .find_map(|name| t.field(name).or_else(|| album.and_then(|a| a.field(name))).and_then(ticks_to_ms)),
@@ -6104,6 +6142,13 @@ impl Shuffle {
             items.swap(i, j);
         }
     }
+}
+
+/// Where an album's or a track's music comes from: the Core's ContentSource (1 the user's own files,
+/// 256 Qobuz, 128 TIDAL). Its Source says something else for what is in the library: 1 for all of it,
+/// a Qobuz album added to the library too, so that is only asked when there is no ContentSource.
+fn content_source(o: &RoonObject) -> Option<i32> {
+    o.field("ContentSource").or_else(|| o.field("Source")).and_then(Value::as_int)
 }
 
 fn source_name(source: Option<i32>) -> String {

@@ -1,6 +1,6 @@
 [package]
 name = "roon-toasted"
-version = "1.8.2"
+version = "1.9.0"
 description = "Roon: Toasted, a Roon companion for Windows"
 authors = ["Vulkandr"]
 license = "MPL-2.0"
@@ -50,6 +50,7 @@ sha2 = "0.10"
 # Pairing codes and the companion app's tokens (companion.rs), from the system's random numbers
 getrandom = "0.2"
 base64 = "0.22"
+rfd = { version = "0.18.0", default-features = false }
 
 # Desktop-only plugins
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]

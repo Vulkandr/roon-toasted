@@ -1,5 +1,30 @@
 [
   {
+    "version": "1.9.0",
+    "date": "2026-12-04",
+    "sections": [
+      {
+        "title": "What's new",
+        "items": [
+          ["Toast & Jams: your year in Roon", "A new page in Wrapped's side menu that sums up your year in Roon: time listened, your top artists, albums, songs and genres, your biggest days and months, and more. Pick any year from the list. \"Look through\" shows the pages alone; \"Full experience\" also plays each page's songs on your zone, and puts your queue back when you stop. At the end you can save your year as a picture to share, and your top songs as a Roon playlist. In December and January a small toaster in the corner of Wrapped tells you it's ready. After January Toast & Jams lives on the History page. On from the start; its switches are in Settings > Toast & Jams."],
+          ["Lost Songs: what your library can no longer play", "A new page in Wrapped's menu under Your library, on from the start (switch it off in Wrapped's Settings > Lost Songs). Streaming services drop albums, and Roon keeps them in your library without telling you. This page lists every song that is gone, album by album, with how often you played it and whether you hearted it, sorted by most played, hearted first, artist, or most songs lost. Each album has a Search Bandcamp button for getting a copy of your own. The first time after this update it asks to read your library once more, which takes a few minutes. The page only reads; it removes nothing from Roon."]
+        ]
+      },
+      {
+        "title": "Changes",
+        "items": [
+          ["History: what counts as a play", "The most-played lists on the History page now count a play when at least 60% of the song was heard (it was half). A song you paused and picked up again later, which Roon logs as several short plays, is put together and counted once."]
+        ]
+      },
+      {
+        "title": "Fixes",
+        "items": [
+          ["Last.fm: the first page after your own key is refused", "With a key of your own that Last.fm turns away, the page that found it refused was left without its Last.fm answer (Popular songs in Roon's order, for example) until you opened it again. That same request now goes through Toasted's own access right away."]
+        ]
+      }
+    ]
+  },
+  {
     "version": "1.8.2",
     "date": "2026-11-30",
     "sections": [

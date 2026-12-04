@@ -1010,6 +1010,17 @@ pub async fn library_track_handle(app: AppHandle, track_id: u64) -> Result<Strin
     client.track_by_id(track_id).await.map_err(describe)
 }
 
+/// An object's raw fields (dev builds only): for finding out what the Core's fields mean.
+#[tauri::command]
+pub fn library_debug_object(app: AppHandle, handle: String) -> Result<String, String> {
+    if !cfg!(debug_assertions) {
+        return Err("dev builds only".into());
+    }
+    let library = app.state::<Library>();
+    let client = library.client().ok_or_else(|| not_ready(&library))?;
+    client.debug_object(&handle).ok_or_else(|| "no such object".to_string())
+}
+
 #[tauri::command]
 pub async fn library_album_by_id(app: AppHandle, album_id: u64) -> Result<AlbumCard, String> {
     let library = app.state::<Library>();

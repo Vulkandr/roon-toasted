@@ -35,6 +35,9 @@ pub struct TrayMenu {
     /// "Open Toaster", next, only while the Toaster is on.
     toaster: MenuItem<Wry>,
     toaster_shown: AtomicBool,
+    /// "Open Toast & Jams", after those two, only while Toast & Jams is on.
+    jams: MenuItem<Wry>,
+    jams_shown: AtomicBool,
     /// The switches for the Toaster and the Wrapper themselves.
     toaster_on: CheckMenuItem<Wry>,
     wrapper_on: CheckMenuItem<Wry>,
@@ -119,6 +122,14 @@ pub fn build(app: &App) -> tauri::Result<()> {
         })
         .build(app)?;
 
+    // "Open Toast & Jams" after those two, while the page is switched on
+    // (its switch is in Toasted's Settings and in Wrapped's; sync_jams follows it)
+    // (a single & in a menu on Windows marks a shortcut letter: two show one)
+    let jams_on = crate::wrapped::wrapped_settings_get(app.handle().clone()).toast_jams;
+    let open_jams = MenuItem::with_id(app, "open_jams", "Open Toast && Jams", true, None::<&str>)?;
+    if jams_on {
+        menu.insert(&open_jams, 0)?;
+    }
     // "Open Wrapper" goes first, then "Open Toaster" (each while it's on)
     if saved.toaster_enabled {
         menu.insert(&open_toaster, 0)?;
@@ -133,6 +144,8 @@ pub fn build(app: &App) -> tauri::Result<()> {
         wrapper_shown: AtomicBool::new(saved.wrapper_enabled),
         toaster: open_toaster,
         toaster_shown: AtomicBool::new(saved.toaster_enabled),
+        jams: open_jams,
+        jams_shown: AtomicBool::new(jams_on),
         toaster_on,
         wrapper_on,
         widget_on,
@@ -141,6 +154,21 @@ pub fn build(app: &App) -> tauri::Result<()> {
         update,
     });
     Ok(())
+}
+
+/// "Open Toast & Jams" comes and goes with its switch: after "Open Wrapper"
+/// and "Open Toaster", whichever of them show.
+pub fn sync_jams(app: &AppHandle, on: bool) {
+    let Some(menu) = app.try_state::<TrayMenu>() else { return };
+    if menu.jams_shown.swap(on, Ordering::Relaxed) == on {
+        return;
+    }
+    let _ = if on {
+        let at = usize::from(menu.wrapper_shown.load(Ordering::Relaxed)) + usize::from(menu.toaster_shown.load(Ordering::Relaxed));
+        menu.menu.insert(&menu.jams, at)
+    } else {
+        menu.menu.remove(&menu.jams)
+    };
 }
 
 /// Puts the update entry's text in line with the updater's state.
@@ -164,6 +192,7 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
         "open_toaster" => return crate::open_toaster(app, ToasterMode::Player),
         "settings" => return crate::show(app, crate::SETTINGS_WINDOW),
         "open_wrapper" => return crate::wrapper::open(app),
+        "open_jams" => return crate::open_jams(app),
         "quit" => return app.exit(0),
         "update" => return crate::update::from_tray(app),
         "toaster_on" => json!({ "toasterEnabled": !saved.toaster_enabled }),

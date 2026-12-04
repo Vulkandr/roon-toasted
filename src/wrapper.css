@@ -9934,3 +9934,2281 @@ body.pin-moving * {
 .wrapped-playlists-arrow:disabled {
   opacity: 0.3;
 }
+
+/* Toast & Jams: plain lists for now */
+.tj-page {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: 4px 0 24px;
+}
+
+.tj-page > * {
+  max-width: 100%;
+}
+
+/* The sections across the top, spread over the page's width; the one being
+   looked at is big and is the page's title */
+.tj-top {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.tj-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  width: 100%;
+  min-height: 46px;
+}
+
+.tj-tab {
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.12s, font-size 0.15s;
+}
+
+.tj-tab:hover {
+  color: var(--text);
+}
+
+.tj-tab.selected {
+  color: var(--text);
+  font-size: 34px;
+  font-weight: 700;
+  cursor: default;
+}
+
+/* A section between its Back and Next, which are its whole left and right
+   side; the arrow stays in view while a long list scrolls */
+.tj-stage {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 56px;
+  align-items: stretch;
+  gap: 8px;
+  min-height: 60vh;
+}
+
+.tj-side {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.tj-side:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--track) 45%, transparent);
+  color: var(--text);
+}
+
+.tj-side:disabled {
+  opacity: 0.2;
+  cursor: default;
+}
+
+.tj-side-arrow {
+  position: sticky;
+  top: 30vh;
+  display: block;
+  padding: 24px 0;
+}
+
+.tj-side-arrow svg {
+  display: block;
+  width: 30px;
+  height: 30px;
+}
+
+.tj-section h3 {
+  margin: 26px 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.tj-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--card) 85%, transparent);
+  overflow: hidden;
+}
+
+.tj-table th,
+.tj-table td {
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.tj-table th:first-child,
+.tj-table td:first-child {
+  padding-left: 18px;
+}
+
+.tj-table th:last-child,
+.tj-table td:last-child {
+  padding-right: 18px;
+}
+
+.tj-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.tj-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.tj-table th {
+  padding-top: 11px;
+  padding-bottom: 9px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
+
+.tj-table .tj-late {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.tj-table .num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.tj-table td:first-child {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.tj-table .tj-open {
+  cursor: pointer;
+}
+
+.tj-table .tj-open:hover {
+  color: var(--accent);
+}
+
+/* The year, picked from a list; L.FM marks a year filled in from Last.fm */
+.tj-year {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tj-year-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tj-year-button svg {
+  width: 14px;
+  height: 14px;
+}
+
+.tj-lfm {
+  color: #d51007;
+  font-size: 0.8em;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.wrapped-popmenu.tj-year-menu {
+  min-width: 120px;
+  padding: 6px;
+  overflow-y: auto;
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.tj-year-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+
+.tj-year-item:hover,
+.tj-year-item.selected {
+  background: var(--hover);
+}
+
+.tj-year-item.selected {
+  font-weight: 700;
+}
+
+.tj-roon {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.tj-roon svg {
+  width: auto;
+  height: 0.62em;
+}
+
+.tj-year-button .tj-roon,
+.tj-year-button .tj-lfm {
+  margin-left: 5px;
+}
+
+.wrapped-popmenu.tj-year-menu {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+/* Toast & Jams: the playlist offer */
+.tj-playlist {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.tj-playlist h3 {
+  margin: 0;
+}
+
+.tj-year[hidden] {
+  display: none;
+}
+
+/* (a section sliding in or out doesn't give the page a sideways scrollbar) */
+.tj-stage {
+  overflow-x: clip;
+}
+
+/* Toast & Jams: the page it opens on (the year and the two ways through),
+   and the line that says the sound is on */
+.tj-top[hidden],
+.tj-tabs[hidden],
+.tj-sound[hidden] {
+  display: none;
+}
+
+/* (the opening page: the top row takes no room, its expand button stays) */
+.tj-top.starting {
+  height: 0;
+  margin: 0;
+  gap: 0;
+  z-index: 2;
+}
+
+.tj-stage.starting {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.tj-stage.starting .tj-side {
+  display: none;
+}
+
+.tj-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding-top: 8vh;
+  text-align: center;
+}
+
+.tj-start h2 {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 700;
+}
+
+.tj-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px;
+  margin-top: 10px;
+}
+
+.tj-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 260px;
+  padding: 22px 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 0.12s, transform 0.12s;
+}
+
+.tj-choice:hover {
+  border-color: var(--accent);
+  transform: translateY(-2px);
+}
+
+.tj-choice strong {
+  font-size: 17px;
+}
+
+.tj-choice span {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.tj-choice small {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+/* Top right of the page inside Wrapped: move it to a window of its own */
+.tj-expand {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+
+/* (room beside the sections for it, the same on both sides so they stay centered) */
+.tj-top .tj-tabs {
+  padding: 0 34px;
+}
+
+/* (the same button on the other side: start over) */
+.tj-expand.tj-restart {
+  right: auto;
+  left: 0;
+}
+
+.tj-restart[hidden] {
+  display: none;
+}
+
+.tj-expand svg {
+  width: 16px;
+  height: 16px;
+}
+
+.tj-expand:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  border-color: color-mix(in srgb, var(--text) 14%, transparent);
+}
+
+.tj-expand:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* The page inside Wrapped while the window has it */
+.tj-away {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 18vh 20px 0;
+  text-align: center;
+}
+
+.tj-away h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.tj-away p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.tj-away-row {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.tj-sound {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Toast & Jams, the look: rings that ripple out slowly behind a section,
+   one thing big in its middle, the next few under it */
+@property --tj-ring {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes tj-ripple {
+  to {
+    --tj-ring: 52px;
+  }
+}
+
+@keyframes tj-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+.tj-stage {
+  position: relative;
+  isolation: isolate;
+}
+
+/* What moves behind a page: one look per page (TJ_BACKDROPS), made of a few
+   pieces (the <i>s; --a and --b are each piece's own numbers from 0 to 1,
+   --n its place in the row), all in the accent color, a little fainter
+   toward the edges. Moved with transforms where it can be, so it costs
+   little. It lies behind the whole page, the top row and its title bar too:
+   the box is placed against the page (#wrapped), not the part that scrolls,
+   so it stays put while the page scrolls over it */
+.tj-bg {
+  --c: color-mix(in srgb, var(--accent) 22%, transparent);
+  --c2: color-mix(in srgb, var(--accent) 12%, transparent);
+  /* (where the round looks have their middle) */
+  --mid: 46%;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(ellipse farthest-corner at 50% var(--mid), rgba(0, 0, 0, 0.95) 0, rgba(0, 0, 0, 0.3) 100%);
+  mask-image: radial-gradient(ellipse farthest-corner at 50% var(--mid), rgba(0, 0, 0, 0.95) 0, rgba(0, 0, 0, 0.3) 100%);
+}
+
+.tj-bg i {
+  position: absolute;
+  display: block;
+}
+
+@keyframes tj-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Overview: rings that ripple out */
+.tj-bg.rings i {
+  inset: 0;
+  background: repeating-radial-gradient(circle at 50% var(--mid), transparent 0 var(--tj-ring), var(--c) var(--tj-ring) calc(var(--tj-ring) + 2px), transparent calc(var(--tj-ring) + 2px) 54px);
+  animation: tj-ripple 7s linear infinite;
+}
+
+/* The opening page: soft lights that drift */
+@keyframes tj-drift {
+  from {
+    transform: translate(-110px, -30px) scale(0.9);
+  }
+  to {
+    transform: translate(110px, 50px) scale(1.15);
+  }
+}
+
+.tj-bg.glow i {
+  top: calc(var(--mid) - 380px + var(--n) * 110px);
+  left: calc(50% - 720px + var(--n) * 420px);
+  width: 600px;
+  height: 600px;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 30%, transparent) 0, transparent 68%);
+  animation: tj-drift calc(11s + var(--n) * 4s) ease-in-out calc(var(--a) * -9s) infinite alternate;
+}
+
+/* Top artists: stage lights that turn */
+.tj-bg.rays i {
+  top: calc(var(--mid) - 1300px);
+  left: calc(50% - 1300px);
+  width: 2600px;
+  height: 2600px;
+  background: repeating-conic-gradient(from 0deg, transparent 0deg, var(--c) 4deg, transparent 8deg, transparent 30deg);
+  -webkit-mask-image: radial-gradient(circle closest-side, #000 55%, transparent 100%);
+  mask-image: radial-gradient(circle closest-side, #000 55%, transparent 100%);
+  animation: tj-turn 120s linear infinite;
+}
+
+.tj-bg.rays i + i {
+  background: repeating-conic-gradient(from 11deg, transparent 0deg, var(--c2) 7deg, transparent 14deg, transparent 45deg);
+  animation-duration: 180s;
+  animation-direction: reverse;
+}
+
+/* Top albums: a record that spins (its grooves, and the light across them) */
+.tj-bg.vinyl i {
+  top: calc(var(--mid) - 700px);
+  left: calc(50% - 700px);
+  width: 1400px;
+  height: 1400px;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle, transparent 0 10px, var(--c2) 10px 11px);
+  -webkit-mask-image: radial-gradient(circle closest-side, #000 55%, transparent 100%);
+  mask-image: radial-gradient(circle closest-side, #000 55%, transparent 100%);
+}
+
+.tj-bg.vinyl i + i {
+  background: conic-gradient(from 0deg, transparent 0deg, var(--c) 25deg, transparent 55deg, transparent 180deg, var(--c) 205deg, transparent 235deg);
+  animation: tj-turn 14s linear infinite;
+}
+
+/* Top songs: the bars of a song that is playing */
+@keyframes tj-bar {
+  from {
+    transform: scaleY(0.12);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+.tj-bg.bars {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  box-sizing: border-box;
+  padding-bottom: 8%;
+}
+
+.tj-bg.bars i {
+  position: static;
+  flex: none;
+  width: 11px;
+  height: calc(130px + var(--b) * 260px);
+  border-radius: 6px;
+  background: var(--c);
+  animation: tj-bar calc(0.9s + var(--a) * 1.3s) ease-in-out calc(var(--b) * -2s) infinite alternate;
+}
+
+/* Genres: name tags without their names, row over row, passing each other */
+@keyframes tj-pass {
+  from {
+    transform: translateX(-320px);
+  }
+  to {
+    transform: translateX(calc(100vw + 60px));
+  }
+}
+
+.tj-bg.tags i {
+  --row: mod(var(--n), 7);
+  top: calc(9% + var(--row) * 13%);
+  left: 0;
+  width: calc(90px + var(--a) * 170px);
+  height: 38px;
+  border-radius: 999px;
+  border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--accent) calc(4% + var(--b) * 12%), transparent);
+  animation: tj-pass calc(26s + var(--row) * 5s) linear calc((var(--n) - var(--row)) / 21 * (-26s - var(--row) * 5s) - var(--a) * 2s) infinite;
+}
+
+.tj-bg.tags i:nth-child(7n + 2),
+.tj-bg.tags i:nth-child(7n + 4),
+.tj-bg.tags i:nth-child(7n + 6) {
+  animation-direction: reverse;
+}
+
+/* Months: the year as twelve columns, and a light that passes through it
+   from January to December */
+@keyframes tj-month {
+  0%,
+  34%,
+  100% {
+    opacity: 0.22;
+    transform: scaleY(0.82);
+  }
+  12% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+.tj-bg.year {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 1.2%;
+  box-sizing: border-box;
+  padding: 0 6%;
+}
+
+.tj-bg.year i {
+  position: static;
+  flex: 1;
+  max-width: 120px;
+  background: linear-gradient(to bottom, transparent 0, var(--c) 30%, var(--c) 62%, transparent 100%);
+  transform-origin: 50% 46%;
+  animation: tj-month 9s ease-in-out calc(var(--n) * 0.55s - 9s) infinite;
+}
+
+/* Days: a clock face with the hours marked, and a hand that goes round */
+.tj-bg.clock i {
+  top: calc(var(--mid) - 700px);
+  left: calc(50% - 700px);
+  width: 1400px;
+  height: 1400px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0deg, transparent 290deg, var(--c) 360deg);
+  -webkit-mask-image: radial-gradient(circle closest-side, #000 55%, transparent 100%);
+  mask-image: radial-gradient(circle closest-side, #000 55%, transparent 100%);
+  animation: tj-turn 12s linear infinite;
+}
+
+.tj-bg.clock i + i {
+  background: repeating-conic-gradient(from -0.5deg, var(--accent) 0deg 1deg, transparent 1deg 15deg);
+  opacity: 0.35;
+  -webkit-mask-image: radial-gradient(circle, transparent 0 302px, #000 303px 332px, transparent 333px);
+  mask-image: radial-gradient(circle, transparent 0 302px, #000 303px 332px, transparent 333px);
+  animation: none;
+}
+
+/* Eras: a floor of lines running toward you, as on an old record sleeve */
+@keyframes tj-floor {
+  to {
+    background-position: 0 60px, 0 0;
+  }
+}
+
+.tj-bg.floor i {
+  top: 48%;
+  left: -75%;
+  width: 250%;
+  height: 70%;
+  transform: perspective(320px) rotateX(64deg);
+  transform-origin: 50% 0;
+  background: linear-gradient(var(--c) 2px, transparent 2px) 0 0 / 60px 60px, linear-gradient(90deg, var(--c) 2px, transparent 2px) 0 0 / 60px 60px;
+  animation: tj-floor 2.4s linear infinite;
+}
+
+.tj-bg.floor i + i {
+  top: calc(48% - 2px);
+  left: 0;
+  width: 100%;
+  height: 2px;
+  transform: none;
+  background: var(--c);
+  animation: none;
+}
+
+/* Years: stars drifting past, the near ones faster */
+@keyframes tj-stars {
+  to {
+    transform: translateY(-120px);
+  }
+}
+
+.tj-bg.stars i {
+  inset: 0 0 -240px 0;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 60%, transparent) 0 1.6px, transparent 2.2px) 0 0 / 120px 120px, radial-gradient(circle, color-mix(in srgb, var(--accent) 45%, transparent) 0 1.2px, transparent 1.8px) 47px 71px / 120px 120px;
+  animation: tj-stars 26s linear infinite;
+}
+
+.tj-bg.stars i + i {
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 75%, transparent) 0 2.4px, transparent 3px) 30px 20px / 240px 240px, radial-gradient(circle, color-mix(in srgb, var(--accent) 55%, transparent) 0 2px, transparent 2.6px) 150px 170px / 240px 240px;
+  animation-duration: 11s;
+}
+
+/* Playlist: music notes falling in columns, each column brightest at its
+   lower end and trailing off above it */
+@keyframes tj-fall {
+  from {
+    transform: translateY(-100%);
+  }
+  to {
+    transform: translateY(100vh);
+  }
+}
+
+.tj-bg.notes i {
+  top: 0;
+  left: calc(1% + var(--n) * 3.5%);
+  width: 3%;
+  font-style: normal;
+  font-family: "Segoe UI Symbol", "Segoe UI", sans-serif;
+  font-size: calc(17px + var(--a) * 15px);
+  line-height: 1.35;
+  white-space: pre;
+  text-align: center;
+  color: color-mix(in srgb, var(--accent) calc(40% + var(--b) * 35%), transparent);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgba(0, 0, 0, 0.35) 55%, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, rgba(0, 0, 0, 0.35) 55%, #000 100%);
+  animation: tj-fall calc(7s + var(--b) * 10s) linear calc(var(--a) * -17s) infinite;
+}
+
+/* Your card: the sheen of a holographic card, passing over */
+@keyframes tj-sheen {
+  from {
+    transform: translateX(-30%);
+  }
+  to {
+    transform: translateX(30%);
+  }
+}
+
+.tj-bg.holo i {
+  top: 0;
+  left: -50%;
+  width: 200%;
+  height: 100%;
+  background: linear-gradient(115deg, transparent 32%, rgba(255, 90, 90, 0.13) 40%, rgba(255, 215, 90, 0.13) 45%, rgba(90, 255, 165, 0.13) 50%, rgba(90, 165, 255, 0.13) 55%, rgba(205, 90, 255, 0.13) 60%, transparent 68%);
+  animation: tj-sheen 8s ease-in-out infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tj-bg i,
+  .tj-hero > *,
+  .tj-tiles,
+  .tj-ranks,
+  .tj-more {
+    animation: none !important;
+  }
+}
+
+.tj-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding-top: 26px;
+  text-align: center;
+}
+
+.tj-hero > * {
+  animation: tj-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.tj-hero > :nth-child(2) {
+  animation-delay: 0.08s;
+}
+
+.tj-hero > :nth-child(3) {
+  animation-delay: 0.16s;
+}
+
+.tj-hero > :nth-child(4) {
+  animation-delay: 0.24s;
+}
+
+/* (the section's title line: bright, with a glow in the accent color; it
+   opens out of tight letters and a line draws itself under it) */
+@keyframes tj-kick {
+  from {
+    opacity: 0;
+    letter-spacing: -0.05em;
+    filter: blur(6px);
+  }
+}
+
+@keyframes tj-line {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.tj-hero > .tj-kicker {
+  position: relative;
+  margin: 0 0 6px;
+  padding-bottom: 10px;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text);
+  text-shadow: 0 0 22px color-mix(in srgb, var(--accent) 65%, transparent);
+  animation: tj-kick 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.tj-kicker::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 72px;
+  height: 3px;
+  margin-left: -36px;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: tj-line 0.6s 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tj-hero > .tj-kicker,
+  .tj-kicker::after {
+    animation: none;
+  }
+}
+
+.tj-big {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 84px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.tj-big small {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--text);
+}
+
+.tj-hero-title {
+  margin: 6px 0 0;
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+
+.tj-hero-title.tj-open {
+  cursor: pointer;
+}
+
+.tj-hero-title.tj-open:hover {
+  color: var(--accent);
+}
+
+.tj-hero-sub {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.tj-art {
+  width: var(--tj-art);
+  height: var(--tj-art);
+  flex: none;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--card);
+}
+
+.tj-art.round {
+  border-radius: 50%;
+}
+
+.tj-hero .tj-art {
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.35), 0 0 0 6px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.tj-art .wrapped-art,
+.tj-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.tj-art .wrapped-initials {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tj-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 30px;
+  animation: tj-rise 0.5s 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.tj-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 118px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card) 85%, transparent);
+}
+
+.tj-tile strong {
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.tj-tile span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tj-ranks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(560px, 100%);
+  margin-top: 28px;
+  animation: tj-rise 0.5s 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.tj-rank {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card) 85%, transparent);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+
+button.tj-rank {
+  cursor: pointer;
+  transition: border-color 0.12s;
+}
+
+button.tj-rank:hover {
+  border-color: var(--accent);
+}
+
+.tj-rank-place {
+  width: 22px;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.tj-rank-words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.tj-rank-words strong,
+.tj-rank-words span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tj-rank-words strong {
+  font-size: 14px;
+}
+
+.tj-rank-words span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tj-rank-value {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.tj-more {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin-top: 26px;
+  animation: tj-rise 0.5s 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.tj-more-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px 8px 20px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.15s;
+}
+
+.tj-more-button:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  transform: translateY(-1px);
+}
+
+.tj-more-arrow {
+  width: 7px;
+  height: 7px;
+  margin-top: -4px;
+  border-right: 2px solid var(--accent);
+  border-bottom: 2px solid var(--accent);
+  transform: rotate(45deg);
+  transition: transform 0.25s, margin 0.25s;
+}
+
+.tj-more.open .tj-more-arrow {
+  margin-top: 4px;
+  transform: rotate(225deg);
+}
+
+.tj-more-inside:not([hidden]) {
+  animation: tj-rise 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.tj-more-inside[hidden] {
+  display: none;
+}
+
+.tj-more-inside {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
+}
+
+/* (the top artist's banner: Roon's wide picture at its own shape; without one the box is round, 190 wide) */
+.tj-art.wide {
+  width: min(var(--tj-art), 100%);
+  height: auto;
+  aspect-ratio: 16 / 7;
+  border-radius: 16px;
+}
+
+.tj-hero .tj-art.round {
+  width: 190px;
+  height: 190px;
+}
+
+/* Toast & Jams: standing bars (months, weekdays, hours, decades, years) */
+@keyframes tj-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+.tj-bars {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 6px;
+  width: min(680px, 100%);
+  margin-top: 30px;
+}
+
+.tj-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 64px;
+}
+
+.tj-bar-track {
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  height: 150px;
+}
+
+.tj-bar-fill {
+  width: 100%;
+  border-radius: 6px 6px 2px 2px;
+  background: color-mix(in srgb, var(--accent) 35%, var(--card));
+  transform-origin: bottom;
+  animation: tj-grow 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.tj-bar.top .tj-bar-fill {
+  background: var(--accent);
+}
+
+.tj-bar-label {
+  height: 14px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.tj-bar.top .tj-bar-label {
+  color: var(--text);
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tj-bar-fill {
+    animation: none;
+  }
+}
+
+/* (a date or a name as the big thing is smaller than a number) */
+.tj-big:not(:has(span)) {
+  font-size: 60px;
+}
+
+.tj-playlist {
+  padding-top: 40px;
+}
+
+.tj-playlist h3 {
+  font-size: 30px;
+  font-weight: 800;
+  max-width: 620px;
+}
+
+/* Toast & Jams: a bar that can be clicked (a year), and the one year shown under the bars */
+.tj-bar.can-pick {
+  cursor: pointer;
+  outline: none;
+}
+
+.tj-bar.can-pick:hover .tj-bar-fill,
+.tj-bar.can-pick:focus-visible .tj-bar-fill {
+  filter: brightness(1.25);
+}
+
+.tj-bar.picked .tj-bar-fill {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.tj-bar.picked .tj-bar-label {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.tj-one {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  margin-top: 22px;
+}
+
+.tj-one[hidden] {
+  display: none;
+}
+
+.tj-one h3 {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 800;
+  animation: tj-rise 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.tj-one .tj-tiles,
+.tj-one .tj-ranks {
+  margin-top: 14px;
+  animation-delay: 0.05s;
+}
+
+.tj-one .tj-rank-place:empty {
+  display: none;
+}
+
+.tj-one h3 .tj-lfm {
+  font-size: 12px;
+  vertical-align: middle;
+}
+
+/* Toast & Jams: the bars of a song that is playing, big (the Full experience's button, the loading screen) */
+@keyframes tj-eq {
+  0%,
+  100% {
+    transform: scaleY(0.25);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.tj-eq {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 5px;
+  height: 46px;
+}
+
+.tj-eq i {
+  width: 7px;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+  transform-origin: bottom;
+  animation: tj-eq 1.1s ease-in-out infinite;
+}
+
+.tj-eq i:nth-child(1) { animation-duration: 0.9s; animation-delay: -0.2s; }
+.tj-eq i:nth-child(2) { animation-duration: 1.3s; animation-delay: -0.7s; }
+.tj-eq i:nth-child(3) { animation-duration: 0.8s; animation-delay: -0.4s; }
+.tj-eq i:nth-child(4) { animation-duration: 1.2s; animation-delay: -0.9s; }
+.tj-eq i:nth-child(5) { animation-duration: 1s; animation-delay: -0.1s; }
+.tj-eq i:nth-child(6) { animation-duration: 1.4s; animation-delay: -0.6s; }
+.tj-eq i:nth-child(7) { animation-duration: 0.85s; animation-delay: -0.3s; }
+
+/* (what is being worked on, big and in the middle) */
+.tj-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 90px 20px;
+  text-align: center;
+}
+
+.tj-loading .tj-eq {
+  height: 72px;
+  gap: 8px;
+}
+
+.tj-loading .tj-eq i {
+  width: 11px;
+  border-radius: 6px;
+}
+
+.tj-loading strong {
+  font-size: 30px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.tj-loading-step {
+  min-height: 20px;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+/* The start page: the Full experience big and first, Look through small under it */
+@property --tj-spin {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes tj-spin {
+  to {
+    --tj-spin: 360deg;
+  }
+}
+
+@keyframes tj-breathe {
+  50% {
+    box-shadow: 0 0 60px color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+}
+
+.tj-choices {
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  margin-top: 18px;
+}
+
+.tj-choice.big {
+  position: relative;
+  gap: 10px;
+  width: min(520px, 100%);
+  padding: 34px 28px 30px;
+  border: 2px solid transparent;
+  border-radius: 22px;
+  /* (a light going round the edge, in the accent color) */
+  background:
+    linear-gradient(color-mix(in srgb, var(--accent) 12%, var(--card)), var(--card)) padding-box,
+    conic-gradient(from var(--tj-spin), color-mix(in srgb, var(--accent) 25%, transparent), var(--accent), color-mix(in srgb, var(--accent) 25%, transparent) 40%, color-mix(in srgb, var(--accent) 25%, transparent)) border-box;
+  box-shadow: 0 0 28px color-mix(in srgb, var(--accent) 22%, transparent);
+  animation: tj-spin 4s linear infinite, tj-breathe 3.2s ease-in-out infinite;
+}
+
+.tj-choice.big:hover {
+  border-color: transparent;
+  transform: translateY(-3px) scale(1.015);
+}
+
+.tj-choice.big .tj-eq {
+  height: 64px;
+  gap: 7px;
+  margin-bottom: 6px;
+}
+
+.tj-choice.big .tj-eq i {
+  width: 10px;
+  border-radius: 5px;
+}
+
+.tj-choice.big strong {
+  font-size: 32px;
+  font-weight: 800;
+}
+
+.tj-choice.big span {
+  font-size: 15px;
+}
+
+.tj-choice:not(.big) {
+  width: auto;
+  padding: 12px 26px;
+  background: transparent;
+}
+
+.tj-choice:not(.big) strong {
+  font-size: 15px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tj-eq i,
+  .tj-choice.big {
+    animation: none;
+  }
+}
+
+/* (the big thing of a section, when a click on it shows more) */
+.tj-big.tj-open {
+  cursor: pointer;
+  transition: filter 0.12s;
+}
+
+.tj-big.tj-open:hover {
+  filter: brightness(1.2);
+}
+
+/* (room under what a click scrolls into view) */
+.tj-one {
+  scroll-margin-bottom: 28px;
+}
+
+.tj-more {
+  scroll-margin-top: 16px;
+}
+
+/* The standalone Toast & Jams window (body.solo): the page alone, over the
+   whole window, with a top bar of its own */
+body.solo .titlebar,
+body.solo #hole,
+body.solo .player,
+body.solo #wrapped-side,
+body.solo #wrapped-side-btn,
+body.solo #wrapped-back,
+body.solo #wrapped-nav,
+body.solo .wrapped-bar-search,
+body.solo #wrapped-close {
+  display: none !important;
+}
+
+/* Its top bar: no title, no line under it, the small player in its place */
+body.solo .wrapped-heading {
+  display: none;
+}
+
+body.solo .wrapped-head {
+  position: relative;
+  z-index: 3;
+  gap: 0;
+  height: 46px;
+  padding: 0 0 0 10px;
+  border-bottom: 0;
+  background: none;
+}
+
+.tj-mini {
+  /* (in the middle of the bar, whatever is left and right of it) */
+  position: absolute;
+  left: 50%;
+  top: 5px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: min(560px, calc(100% - 300px));
+  height: 36px;
+  padding: 0 6px 0 3px;
+  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--card) 70%, transparent);
+}
+
+.tj-mini-art {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--hover);
+}
+
+.tj-mini-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tj-mini-text {
+  min-width: 60px;
+  max-width: 240px;
+  margin: 0 8px 0 6px;
+  line-height: 1.2;
+}
+
+.tj-mini-title,
+.tj-mini-artist {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tj-mini-title {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.tj-mini-artist {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.tj-mini-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--muted);
+}
+
+.tj-mini-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.tj-mini-btn.play {
+  color: var(--text);
+}
+
+.tj-mini-btn.play svg {
+  width: 15px;
+  height: 15px;
+}
+
+.tj-mini-btn:hover:not(:disabled),
+.tj-mini-zone:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.tj-mini-btn:disabled {
+  opacity: 0.4;
+}
+
+.tj-mini-zone {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  max-width: 150px;
+  margin-left: 4px;
+  padding: 0 8px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tj-mini-zone svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.tj-mini-zone span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tj-mini-room {
+  flex: 1 1 0;
+  align-self: stretch;
+  min-width: 20px;
+}
+
+body.solo .wrapped-head .win-btn {
+  flex: none;
+  align-self: stretch;
+  height: auto;
+}
+
+body.solo .panel {
+  border: 0;
+  border-radius: 0;
+}
+
+body.solo #wrapped {
+  position: absolute !important;
+  inset: 0 !important;
+  width: auto !important;
+  height: auto !important;
+}
+
+/* (a section's picture, when a click on it opens what its title opens) */
+.tj-hero > .tj-art.tj-open {
+  cursor: pointer;
+  transition: filter 0.12s, transform 0.12s;
+}
+
+.tj-hero > .tj-art.tj-open:hover {
+  filter: brightness(1.12);
+  transform: scale(1.01);
+}
+
+/* Toast & Jams, "Your year with" the top artist: how many times the average
+   listener's plays the user has, over all time */
+.tj-standing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  max-width: 620px;
+  margin-top: 26px;
+  padding: 14px 22px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  text-align: left;
+  animation: tj-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.tj-rank-late {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+/* The summary card: the picture itself, small, with its buttons under it */
+.tj-cards {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  animation: tj-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.tj-card-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+}
+
+.tj-card {
+  display: block;
+  width: auto;
+  height: min(640px, 62vh);
+  aspect-ratio: 9 / 16;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+}
+
+.tj-card-picks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.tj-card-pick,
+.tj-card-link {
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.tj-card-pick:hover,
+.tj-card-link:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.tj-card-pick.selected {
+  color: var(--text);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.tj-card-link {
+  margin-top: 12px;
+  font-size: 12px;
+  animation: tj-rise 0.5s 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.tj-card-colors {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+/* (Auto, Presets, Pick: one switch in three parts) */
+.tj-card-ways {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--card) 85%, transparent);
+}
+
+.tj-card-way {
+  padding: 5px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+
+.tj-card-way:hover {
+  color: var(--text);
+}
+
+.tj-card-way.selected {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.tj-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.tj-card-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 14px;
+  max-width: 560px;
+  animation: tj-rise 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.tj-card-sub[hidden] {
+  display: none;
+}
+
+.tj-card-presets {
+  gap: 6px;
+}
+
+.tj-card-preset {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 12px 4px 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.tj-card-preset span {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+}
+
+.tj-card-preset:hover,
+.tj-card-preset.selected {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.tj-card-preset.selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.tj-card-color {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.tj-card-color input {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}
+
+.tj-card-color input::-webkit-color-swatch-wrapper {
+  padding: 3px;
+}
+
+.tj-card-color input::-webkit-color-swatch {
+  border: 0;
+  border-radius: 5px;
+}
+
+.tj-card.wide {
+  width: min(960px, 100%);
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+
+.tj-card-buttons {
+  display: flex;
+  gap: 10px;
+}
+
+.tj-standing[hidden] {
+  display: none;
+}
+
+.tj-standing strong {
+  flex: none;
+  font-size: 44px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--accent);
+}
+
+.tj-standing span {
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* Lost songs: the albums with songs Roon can no longer play */
+.lost-sort {
+  margin: 14px 0 12px;
+}
+.lost-albums {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 980px;
+}
+.lost-album {
+  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  overflow: hidden;
+}
+.lost-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 8px 8px;
+  cursor: pointer;
+}
+.lost-head:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.lost-head .wrapped-art {
+  flex: none;
+}
+.lost-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+.lost-title {
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lost-sub {
+  font-size: 12.5px;
+  opacity: 0.7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lost-source {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.55;
+  flex: none;
+}
+.lost-buy {
+  flex: none;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.lost-buy:hover {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+.lost-arrow {
+  flex: none;
+  font-size: 20px;
+  opacity: 0.5;
+  transition: transform 0.15s;
+}
+.lost-album.open .lost-arrow {
+  transform: rotate(90deg);
+}
+.lost-songs {
+  padding: 4px 14px 10px 68px;
+}
+.lost-song {
+  display: flex;
+  gap: 12px;
+  padding: 5px 0;
+  font-size: 13.5px;
+  border-top: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
+}
+.lost-no {
+  width: 22px;
+  text-align: right;
+  opacity: 0.5;
+  flex: none;
+}
+.lost-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lost-more {
+  opacity: 0.6;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The corner toaster: Toast & Jams' invitation, bottom right of Wrapped's
+   pages (over the page, above the player), and the plate it opens */
+@keyframes tj-bob {
+  from {
+    transform: translateY(1px);
+  }
+  to {
+    transform: translateY(11px);
+  }
+}
+
+@keyframes tj-invite-in {
+  from {
+    opacity: 0;
+    transform: translateY(26px);
+  }
+}
+
+.tj-invite {
+  position: absolute;
+  right: 26px;
+  bottom: 22px;
+  z-index: 5;
+  width: 124px;
+  animation: tj-invite-in 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.45));
+}
+
+.tj-invite-toaster {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  transition: transform 0.15s;
+}
+
+.tj-invite-toaster:hover {
+  transform: translateY(-3px) scale(1.04);
+}
+
+.tj-invite-toaster svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.tj-invite-slice {
+  animation: tj-bob 1.5s ease-in-out infinite alternate;
+}
+
+.tj-invite-toaster:hover .tj-invite-slice {
+  animation-duration: 0.5s;
+}
+
+.tj-invite-slice text,
+.tj-invite-name {
+  font-family: inherit;
+}
+
+.tj-invite-body {
+  fill: color-mix(in srgb, var(--accent) 34%, var(--bg));
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+
+.tj-invite-slot {
+  fill: color-mix(in srgb, #000 55%, var(--bg));
+}
+
+.tj-invite-lever,
+.tj-invite-foot {
+  fill: var(--accent);
+}
+
+.tj-invite-name {
+  fill: var(--text);
+}
+
+.tj-invite-x {
+  position: absolute;
+  top: 34px;
+  right: -12px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bg) 80%, var(--text));
+  color: var(--text);
+  opacity: 0.22;
+  cursor: pointer;
+  transition: opacity 0.12s;
+}
+
+.tj-invite:hover .tj-invite-x {
+  opacity: 0.6;
+}
+
+.tj-invite .tj-invite-x:hover,
+.tj-invite-x:focus-visible {
+  opacity: 1;
+}
+
+.tj-invite-x svg {
+  width: 12px;
+  height: 12px;
+}
+
+@keyframes tj-shade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes tj-plate-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(-70vh) rotate(-8deg);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(14px) rotate(1.5deg);
+  }
+  80% {
+    transform: translateY(-6px) rotate(-0.5deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+.tj-plate-shade {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: blur(3px);
+  animation: tj-shade-in 0.25s ease-out;
+}
+
+.tj-plate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(440px, 88%);
+  padding: 8px 28px 26px;
+  text-align: center;
+}
+
+.tj-plate > :not(.tj-plate-toast) {
+  animation: tj-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) 0.55s backwards;
+}
+
+.tj-plate-toast {
+  width: 260px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  animation: tj-plate-drop 0.75s cubic-bezier(0.3, 0.7, 0.3, 1) backwards;
+  filter: drop-shadow(0 14px 22px rgba(0, 0, 0, 0.5));
+}
+
+.tj-plate-toast svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.tj-plate-slice {
+  transition: transform 0.2s;
+  transform-box: fill-box;
+  transform-origin: 50% 80%;
+}
+
+.tj-plate-toast:hover .tj-plate-slice {
+  transform: rotate(-11deg) translateY(-6px);
+}
+
+.tj-plate-shadow {
+  fill: rgba(0, 0, 0, 0.35);
+}
+
+.tj-plate-rim {
+  fill: #ece8f2;
+}
+
+.tj-plate-well {
+  fill: #d6d0e0;
+}
+
+.tj-plate-jam {
+  fill: var(--accent);
+}
+
+.tj-plate-shine {
+  stroke: color-mix(in srgb, #fff 55%, var(--accent));
+}
+
+.tj-plate h2 {
+  margin: 4px 0 0;
+  font-size: 30px;
+  font-weight: 800;
+}
+
+.tj-plate-tag {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.tj-plate-words {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.tj-plate-row {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.tj-plate-dig {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 700;
+  padding-inline: 26px;
+}
+
+/* (Toast & Jams' button on the History page: pushed over to the button at the row's end) */
+.tj-history-link {
+  margin-left: auto;
+}
+
+.tj-history-link[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tj-invite,
+  .tj-invite-slice,
+  .tj-plate-toast,
+  .tj-plate > * {
+    animation: none !important;
+  }
+}
+
+/* A settings card whose options fold away under its head: an arrow and the
+   card's own switch at the head's end (Toast & Jams) */
+.settings-card-end {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-card-toggle {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.settings-card-toggle:hover {
+  background: color-mix(in srgb, var(--track) 55%, transparent);
+  color: var(--text);
+}
+
+.settings-card-toggle svg {
+  width: 18px;
+  height: 18px;
+  transition: transform 0.18s;
+}
+
+.settings-card.open .settings-card-toggle svg {
+  transform: rotate(180deg);
+}
+
+.settings-card-title.folds {
+  cursor: pointer;
+}
+
+.settings-card-fold[hidden] {
+  display: none;
+}
+
+/* (switched off as a whole: its options are there to read, not to set) */
+.settings-card-fold.off {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* Toast & Jams' entry in the menu, pointed at after "Later" */
+@keyframes tj-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  45%,
+  60% {
+    box-shadow:
+      0 0 0 2px var(--accent),
+      0 0 22px 5px color-mix(in srgb, var(--accent) 80%, transparent);
+  }
+}
+
+/* (three times, 1.4 s each: TJ_GLOW_MS and TJ_GLOW_TIMES in wrapper.js) */
+.tj-glow {
+  animation: tj-glow 1.4s ease-in-out 3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tj-glow {
+    animation: none;
+  }
+}

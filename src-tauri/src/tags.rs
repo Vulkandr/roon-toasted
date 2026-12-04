@@ -1146,6 +1146,26 @@ pub fn wrapped_genres(app: AppHandle) -> Vec<GenreRow> {
     rows
 }
 
+/// Wrapped's own genres for these artists (by name), for Toast & Jams:
+/// each artist's genres as the Genres page counts them (`memberships`),
+/// without the ones that are only the broader kind of another genre of the
+/// same artist ("metal" beside "death metal"). None for an artist that
+/// has no tags yet. Reads what is kept, asks nobody.
+#[tauri::command]
+pub fn wrapped_year_tags(app: AppHandle, names: Vec<String>) -> Vec<Option<Vec<String>>> {
+    let tags = app.state::<Tags>();
+    tags.with_store(&app, |s| {
+        names
+            .iter()
+            .map(|name| {
+                let have = s.artists.get(&key_of(name))?;
+                let mine: Vec<String> = memberships(&have.tags).into_iter().filter(|(_, kind, _)| *kind == TagKind::Genre).map(|(n, _, _)| n).collect();
+                Some(mine.iter().filter(|g| !mine.iter().any(|h| h != *g && is_kind_of(h, g))).cloned().collect())
+            })
+            .collect()
+    })
+}
+
 /// The library's artists of one tag, its sub-genres' included (see
 /// `is_kind_of`), the tag's weight on them first.
 #[tauri::command]

@@ -132,7 +132,18 @@ pub async fn get(client: &reqwest::Client, key: &str, params: &[(&str, &str)]) -
     }
     let body = if key == SHARED { through_relay(client, params).await? } else { direct(client, key, params).await? };
     if let Some(code) = body["error"].as_i64() {
-        answered(key, code, body["message"].as_str().unwrap_or(""));
+        let message = body["message"].as_str().unwrap_or("");
+        answered(key, code, message);
+        // (the user's own key was turned away: this same call is asked again through Toasted's own access,
+        // so the page that found the key refused isn't left without its answer)
+        if key != SHARED && is_refusal(code, message) && shared_usable() {
+            if let Ok(again) = through_relay(client, params).await {
+                if let Some(code) = again["error"].as_i64() {
+                    answered(SHARED, code, again["message"].as_str().unwrap_or(""));
+                }
+                return Ok(again);
+            }
+        }
     }
     Ok(body)
 }
@@ -177,7 +188,7 @@ fn answered(key: &str, code: i64, message: &str) {
         // (6 not found or a bad parameter, 8 operation failed, 11 offline,
         // 16 temporarily unavailable, 17 the user's plays are private, 29
         // too many requests: nothing about the key. Anything else is worth
-        // a line, since the code for "needs Pro" isn't known yet.)
+        // a line, since Last.fm may add codes of its own.)
         if !matches!(code, 6 | 8 | 11 | 16 | 17 | 29) {
             println!("[lastfm] error {code}: {message}");
         }
@@ -199,11 +210,12 @@ fn answered(key: &str, code: i64, message: &str) {
     *refused = Some(Refused { key: key.to_string(), at: Instant::now(), message: message.to_string() });
 }
 
-/// Last.fm's codes 10 (invalid API key) and 26 (suspended API key), or an
+/// Last.fm's codes 10 (invalid API key), 26 (suspended API key) and 33
+/// ("Pro Required", what a key without Pro gets since 2026-12-01), or an
 /// answer that speaks of Pro or a subscription, whatever its code.
 fn is_refusal(code: i64, message: &str) -> bool {
     let m = message.to_lowercase();
-    matches!(code, 10 | 26) || m.contains("subscri") || m.contains("last.fm pro") || m.contains("pro account") || m.contains("requires pro")
+    matches!(code, 10 | 26 | 33) || m.contains("subscri") || m.contains("last.fm pro") || m.contains("pro account") || m.contains("requires pro")
 }
 
 #[derive(Serialize)]

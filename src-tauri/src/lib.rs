@@ -166,6 +166,65 @@ pub(crate) fn show(app: &AppHandle, label: &str) {
     }
 }
 
+/// Toast & Jams in a window of its own, for use without Roon: Wrapped (and
+/// from Wrapped's "expand"). It is Wrapped's page (wrapper.html), which
+/// shows only Toast & Jams when it finds itself in this window; the window
+/// is made when asked for and gone again when closed.
+pub(crate) const JAMS_WINDOW: &str = "toastjams";
+
+/// Whether the Toast & Jams window is open. While it is, the page inside
+/// Roon: Wrapped stays blank: the window has it.
+static JAMS_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+fn jams_window_open() -> bool {
+    JAMS_OPEN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Closes the Toast & Jams window (the page comes back inside Wrapped).
+#[tauri::command]
+fn jams_window_close(app: AppHandle) {
+    close_jams(&app);
+}
+
+pub(crate) fn close_jams(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(JAMS_WINDOW) {
+        let _ = window.close();
+    }
+}
+
+pub(crate) fn open_jams(app: &AppHandle) {
+    // (switched off: there is no page to open)
+    if !wrapped::wrapped_settings_get(app.clone()).toast_jams {
+        return;
+    }
+    if app.get_webview_window(JAMS_WINDOW).is_some() {
+        return show(app, JAMS_WINDOW);
+    }
+    // (off the calling thread: a window made inside a command hangs on Windows)
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let built = tauri::WebviewWindowBuilder::new(&app, JAMS_WINDOW, tauri::WebviewUrl::App("wrapper.html".into()))
+            .title("Toast & Jams")
+            .inner_size(1180.0, 820.0)
+            .min_inner_size(760.0, 640.0)
+            // (its top bar is the page's own, as in every other window)
+            .decorations(false)
+            .shadow(true)
+            .center()
+            // (the same as every other window's: WebView2 wants one set of arguments per app)
+            .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-lcd-text")
+            .build();
+        match built {
+            Ok(_) => {
+                JAMS_OPEN.store(true, std::sync::atomic::Ordering::SeqCst);
+                let _ = app.emit("toastjams-open", ());
+            }
+            Err(e) => eprintln!("[toastjams] the window didn't open: {e}"),
+        }
+    });
+}
+
 /// How the Toaster was opened. Every way of opening it (tray, launching the
 /// app again, and later hotkeys and the Stream Deck) goes through here.
 #[derive(Clone, Copy)]
@@ -400,6 +459,7 @@ fn open_window(app: AppHandle, window: String) -> Result<(), String> {
         TOASTER_WINDOW => open_toaster(&app, ToasterMode::Player),
         SETTINGS_WINDOW => show(&app, SETTINGS_WINDOW),
         wrapper::WRAPPER_WINDOW => wrapper::open(&app),
+        JAMS_WINDOW => open_jams(&app),
         changelog::CHANGELOG_WINDOW => changelog::open(&app),
         _ => return Err(format!("Unknown window: {window}")),
     }
@@ -758,6 +818,28 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             // Closing any window hides it instead of quitting.
             // The app keeps running in the tray until "Quit" is chosen.
+            // The Toast & Jams window closes for real, so it starts from its
+            // first page the next time. Wrapped gets its page back, and a Full
+            // experience still playing with it; with Wrapped not on that page, the
+            // Full experience ends (the queue goes back).
+            WindowEvent::CloseRequested { .. } if window.label() == JAMS_WINDOW => {
+                save_window_state(window.app_handle());
+                JAMS_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
+                let app = window.app_handle().clone();
+                // (Wrapped, when it is up on the Toast & Jams page, takes a Full experience
+                // over and says so within a moment: wrapped_jams_keep. Else it ends here)
+                wrapped::JAMS_KEPT.store(false, std::sync::atomic::Ordering::SeqCst);
+                let _ = app.emit("toastjams-closed", ());
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(2000)).await;
+                    if wrapped::JAMS_KEPT.load(std::sync::atomic::Ordering::SeqCst) {
+                        return;
+                    }
+                    if let Err(e) = wrapped::wrapped_jams_end(app).await {
+                        eprintln!("[toastjams] the queue didn't go back: {e}");
+                    }
+                });
+            }
             WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 // Closing the Wrapper hides it and Roon (Roon keeps running)
@@ -798,6 +880,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_window,
+            jams_window_open,
+            wrapped::wrapped_jams_keep,
+            wrapped::wrapped_artist_standing,
+            jams_window_close,
             hide_window,
             zonekeeper::zone_squared,
             settings::get_settings,
@@ -866,6 +952,7 @@ pub fn run() {
             library::library_play_track,
             library::library_play_tracks,
             library::library_album_by_id,
+            library::library_debug_object,
             library::library_artist_by_id,
             library::library_album_card,
             library::library_artist_card,
@@ -883,6 +970,13 @@ pub fn run() {
             wrapped::wrapped_history_sync,
             wrapped::wrapped_history_recent,
             wrapped::wrapped_history_top,
+            wrapped::wrapped_year_plays,
+            wrapped::wrapped_year_marks,
+            wrapped::wrapped_year_playlist,
+            wrapped::wrapped_card_save,
+            wrapped::wrapped_jams_begin,
+            wrapped::wrapped_jams_go,
+            wrapped::wrapped_jams_end,
             wrapped::wrapped_artist_by_images,
             ocr::wrapper_read_page_name,
             ocr::wrapper_open_in_roon,
@@ -895,6 +989,7 @@ pub fn run() {
             tags::wrapped_genres,
             pictures::wrapped_artist_picture,
             tags::wrapped_genre_artists,
+            tags::wrapped_year_tags,
             library::library_track_handle,
             library::library_playlist_tracks,
             library::library_play_playlist_from,
@@ -1007,6 +1102,12 @@ pub fn run() {
         .run(|app, event| {
             // Quitting: Roon gets its own window back if it's in the Wrapper
             if let tauri::RunEvent::Exit = event {
+                // (a Full experience still playing: its zone gets its own queue back first, waited for a
+                // few seconds at most; it is only remembered while Toasted runs)
+                if wrapped::jams_running() {
+                    let handle = app.clone();
+                    let _ = tauri::async_runtime::block_on(async move { tokio::time::timeout(std::time::Duration::from_secs(8), wrapped::wrapped_jams_end(handle)).await });
+                }
                 wrapper::put_back(app);
                 // (and the Ollama Wrapped started, if it's running)
                 ollama::close_ours();

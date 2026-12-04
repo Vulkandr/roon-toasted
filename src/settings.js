@@ -1406,6 +1406,118 @@ wrapperDiscovery.addEventListener("change", () => saveDiscovery(wrapperDiscovery
 invoke("wrapped_settings_get").then(showDiscovery).catch(() => {});
 listen("wrapped-settings-changed", (event) => showDiscovery(event.payload));
 
+// ===== Toast & Jams ========================================================
+//
+// The year in review in its own window. Its switches are Wrapped's settings
+// (wrapped-settings.json): Wrapped's Settings page has the same ones, and
+// either place updates the other.
+{
+  const enabled = document.querySelector("#jams-enabled");
+  const sound = document.querySelector("#jams-sound");
+  const colors = document.querySelector("#jams-colors");
+  const fade = document.querySelector("#jams-fade");
+  const backdrops = document.querySelector("#jams-backdrops");
+  const invite = document.querySelector("#jams-invite");
+  const open = document.querySelector("#jams-open");
+  const historyText = document.querySelector("#jams-history");
+  const historyRead = document.querySelector("#jams-history-read");
+  const user = document.querySelector("#jams-lastfm");
+  const userSave = document.querySelector("#jams-lastfm-save");
+  const scrobblesText = document.querySelector("#jams-scrobbles");
+  const n = (x) => (x ?? 0).toLocaleString();
+  const show = (wrapped) => {
+    const on = wrapped?.toastJams !== false;
+    enabled.checked = on;
+    sound.checked = wrapped?.toastJamsSound !== false;
+    colors.checked = wrapped?.toastJamsColors !== false;
+    fade.checked = wrapped?.toastJamsFade !== false;
+    backdrops.checked = wrapped?.toastJamsBackdrops !== false;
+    invite.checked = wrapped?.toastJamsInvite !== false;
+    document.querySelectorAll(".jams-option").forEach((option) => option.classList.toggle("disabled", !on));
+    open.disabled = !on;
+    // (not while it is being typed in)
+    if (document.activeElement !== user) user.value = wrapped?.lastfmUser || "";
+  };
+  const save = async (changes) => {
+    try {
+      show(await invoke("wrapped_settings_update", { changes }));
+    } catch (err) {
+      console.error(err);
+      show(await invoke("wrapped_settings_get").catch(() => null));
+    }
+  };
+  for (const [input, group, name] of [
+    [enabled, "#jams-group", "toastJams"],
+    [sound, "#jams-sound-group", "toastJamsSound"],
+    [fade, "#jams-fade-group", "toastJamsFade"],
+    [colors, "#jams-colors-group", "toastJamsColors"],
+    [backdrops, "#jams-backdrops-group", "toastJamsBackdrops"],
+    [invite, "#jams-invite-group", "toastJamsInvite"],
+  ]) {
+    input.addEventListener("change", () => save({ [name]: input.checked }));
+    const labels = document.querySelector(group);
+    labels.querySelector(".label-off").addEventListener("click", () => save({ [name]: false }));
+    labels.querySelector(".label-on").addEventListener("click", () => save({ [name]: true }));
+  }
+  open.addEventListener("click", () => invoke("open_window", { window: "toastjams" }).catch((err) => console.error(err)));
+  invoke("wrapped_settings_get").then(show).catch(() => {});
+  listen("wrapped-settings-changed", (event) => show(event.payload));
+
+  // Roon's history, which the page counts from
+  let history = null;
+  const ago = (ms) => {
+    const min = Math.round((Date.now() - ms) / 60000);
+    return min < 2 ? "just now" : min < 90 ? `${min} min ago` : min < 2880 ? `${Math.round(min / 60)} h ago` : `${Math.round(min / 1440)} days ago`;
+  };
+  const paintHistory = (st) => {
+    if (st) history = st;
+    historyText.textContent = history?.plays
+      ? `${n(history.plays)} plays${history.scrobbles ? `, ${n(history.scrobbles)} Last.fm scrobbles from before` : ""}${history.syncedAt ? `, read ${ago(history.syncedAt)}` : ""}`
+      : "Not read yet";
+    historyRead.textContent = history?.plays ? "Read it all again" : "Read it";
+  };
+  invoke("wrapped_history_status").then(paintHistory).catch(() => paintHistory(null));
+  historyRead.addEventListener("click", async () => {
+    try {
+      historyText.textContent = "Starting...";
+      await invoke("wrapped_history_sync", { full: !!history?.plays });
+    } catch (err) {
+      historyText.textContent = String(err);
+    }
+  });
+  listen("wrapped-history", (event) => {
+    const p = event.payload;
+    if (p.error) historyText.textContent = p.error;
+    else if (p.done) paintHistory(p.status || null);
+    else historyText.textContent = p.wanted ? `Reading: ${n(p.loaded)} of ${n(p.wanted)} plays...` : "Checking Roon for new plays...";
+  });
+
+  // Last.fm: whose scrobbles fill in the time before Roon's history
+  let watch = null;
+  const paintScrobbles = (st) => {
+    clearTimeout(watch);
+    if (!st || !st.user) return (scrobblesText.textContent = "");
+    const from = st.oldest ? ` back to ${new Date(st.oldest).toLocaleDateString()}` : "";
+    scrobblesText.textContent = st.error
+      ? st.error
+      : st.syncing
+        ? `Reading ${st.user}'s scrobbles... ${n(st.plays)} so far${from}`
+        : st.plays
+          ? `${n(st.plays)} scrobbles of ${st.user}${from}${st.complete ? "" : " (not all read yet: it goes on by itself)"}`
+          : `Nothing read from ${st.user} yet.`;
+    if (st.syncing) watch = setTimeout(() => invoke("wrapped_scrobbles_status").then(paintScrobbles).catch(() => {}), 3000);
+  };
+  invoke("wrapped_scrobbles_status").then(paintScrobbles).catch(() => {});
+  const saveUser = async () => {
+    await save({ lastfmUser: user.value.trim() });
+    paintScrobbles(user.value.trim() ? await invoke("wrapped_scrobbles_sync", { again: false }).catch(() => null) : null);
+  };
+  userSave.addEventListener("click", saveUser);
+  user.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") saveUser();
+  });
+}
+
 // ===== Hearts & Library ====================================================
 //
 // On/off and what "add to library" adds. The line underneath says whether the

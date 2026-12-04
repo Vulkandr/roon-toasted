@@ -59,6 +59,7 @@
         <span class="pages-sep"></span>
         <button class="page-link" data-page="toaster" type="button" title="Toaster"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/></svg><span>Toaster</span></button>
         <button class="page-link" data-page="wrapper" type="button" title="The Wrapper"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 15h18"/></svg><span>The Wrapper</span></button>
+        <button class="page-link" data-page="toastjams" type="button" title="Toast &amp; Jams"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 10a6 6 0 0 1 12 0v9a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1z"/><path d="M10 13h4"/><path d="M10 16h4"/></svg><span>Toast &amp; Jams</span></button>
         <button class="page-link" data-page="toasts" type="button" title="Toasts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Toasts</span></button>
         <button class="page-link" data-page="widget" type="button" title="Taskbar Widget"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8h20"/><rect width="20" height="16" x="2" y="4" rx="2"/><path d="M6 16h12"/></svg><span>Taskbar Widget</span></button>
       </nav>
@@ -642,6 +643,120 @@
           whenever Roon: Toasted starts, at sign-in (with Start with Windows on) or by hand.
           Remember Player brings Now Playing back as you left it, even after a restart; off,
           the Wrapper always opens on Roon's page, as Roon does.
+        </p>
+        </details>
+      </section>
+      </div>
+
+      <div class="page" data-page="toastjams" hidden>
+      <!-- Toast & Jams: the year in review, in a window of its own (the same
+           page Roon: Wrapped has; its switches are Wrapped's settings, so
+           either place changes both) -->
+      <section class="card jams-card" data-new="jams-card">
+        <div class="card-head">
+          <button id="jams-open" class="small" title="Open Toast &amp; Jams in its own window">Open</button>
+          <h2>Toast &amp; Jams</h2>
+          <div class="switch-group" id="jams-group">
+              <span class="switch-label label-off">Off</span>
+              <label class="switch">
+                <input type="checkbox" id="jams-enabled" />
+                <span class="slider"></span>
+              </label>
+              <span class="switch-label label-on">On</span>
+            </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting jams-option" title="Offers to play the year's songs while you go through the pages. It takes over the zone's queue and puts it back afterwards">
+            <span class="setting-name">Full Experience</span>
+            <div class="switch-group" id="jams-sound-group">
+              <span class="switch-label label-off">Off</span>
+              <label class="switch">
+                <input type="checkbox" id="jams-sound" />
+                <span class="slider"></span>
+              </label>
+              <span class="switch-label label-on">On</span>
+            </div>
+          </div>
+          <div class="setting jams-option" title="The Full Experience fades the music out and back in when it changes song, so it doesn't start with a jolt. It moves the zone's volume for a moment and puts it back. Off, the change is a plain mute">
+            <span class="setting-name">Fade Songs</span>
+            <div class="switch-group" id="jams-fade-group">
+              <span class="switch-label label-off">Off</span>
+              <label class="switch">
+                <input type="checkbox" id="jams-fade" />
+                <span class="slider"></span>
+              </label>
+              <span class="switch-label label-on">On</span>
+            </div>
+          </div>
+          <div class="setting jams-option" title="While Toast &amp; Jams is open it takes its colors from the playing album, and gives them back when you leave">
+            <span class="setting-name">Album Colors</span>
+            <div class="switch-group" id="jams-colors-group">
+              <span class="switch-label label-off">Off</span>
+              <label class="switch">
+                <input type="checkbox" id="jams-colors" />
+                <span class="slider"></span>
+              </label>
+              <span class="switch-label label-on">On</span>
+            </div>
+          </div>
+          <div class="setting jams-option" title="Something moves slowly behind each page of Toast &amp; Jams, a different thing on every page. Off, the pages have no background">
+            <span class="setting-name">Moving Backgrounds</span>
+            <div class="switch-group" id="jams-backdrops-group">
+              <span class="switch-label label-off">Off</span>
+              <label class="switch">
+                <input type="checkbox" id="jams-backdrops" />
+                <span class="slider"></span>
+              </label>
+              <span class="switch-label label-on">On</span>
+            </div>
+          </div>
+          <div class="setting jams-option" title="In December and January a small toaster sits at the bottom right of Wrapped's pages with the year on its toast, and a click on it invites you to Toast &amp; Jams. It goes away once you open Toast &amp; Jams or close it. Put off with Later, it comes back once a day for the next three days. Off, it never shows">
+            <span class="setting-name">Corner Toaster</span>
+            <div class="switch-group" id="jams-invite-group">
+              <span class="switch-label label-off">Off</span>
+              <label class="switch">
+                <input type="checkbox" id="jams-invite" />
+                <span class="slider"></span>
+              </label>
+              <span class="switch-label label-on">On</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="jams-option jams-block">
+          <span class="jams-label">Roon listening history</span>
+          <div class="manual-row">
+            <p id="jams-history" class="muted jams-status"></p>
+            <button id="jams-history-read" class="small" type="button">Read it</button>
+          </div>
+        </div>
+
+        <div class="jams-option jams-block">
+          <label class="jams-label" for="jams-lastfm">Last.fm username</label>
+          <div class="manual-row">
+            <input id="jams-lastfm" type="text" placeholder="None" spellcheck="false" autocomplete="off" title="Your scrobbles from before Roon's history count too" />
+            <button id="jams-lastfm-save" class="small" type="button">Save</button>
+          </div>
+          <p id="jams-scrobbles" class="muted jams-status"></p>
+        </div>
+
+        <p class="muted wrapper-detail">
+          Your year in Roon, slice by slice: top artists, albums, songs and genres, your biggest days, and every year side by side.
+        </p>
+        <details class="legend">
+          <summary>Legend</summary>
+        <p>
+          <strong>Toast &amp; Jams:</strong> Counts your year from Roon's play history, December to
+          November; a year comes out on December 1. Open it from the tray menu or the Open button
+          above. It needs Hearts &amp; Library on (Roon Core page). With the Wrapper on, the same
+          page is inside Roon: Wrapped, and its expand button moves it to this window. Off, the
+          page, its window and its tray entry are gone; nothing is deleted.
+          <strong>Full Experience</strong> plays songs from each section as you go and puts your
+          queue back afterwards. <strong>Fade Songs</strong> turns the zone's volume down and back up around each change of song
+          instead of cutting; it only works on outputs whose volume Roon controls.
+          <strong>Last.fm username</strong> fills in what you played before
+          Roon's own history starts; this is the same name Roon: Wrapped uses for the profile.
         </p>
         </details>
       </section>

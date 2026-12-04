@@ -214,7 +214,7 @@ export function createRelay({ key, saved, options = {}, fetch: ask = fetch, now 
         lastFailure = { at: now(), what: `Last.fm error ${said.error}: ${said.message || ""}` };
       }
       // (the key itself: invalid, suspended, or whatever it will say for "needs Pro")
-      if (said.error === 10 || said.error === 26 || /subscri|\bpro\b/i.test(said.message || "")) count("keyRefused");
+      if (said.error === 10 || said.error === 26 || said.error === 33 || /subscri|\bpro\b/i.test(said.message || "")) count("keyRefused");
     } else {
       remember(cacheKey, rule.keep, res.status, body);
     }

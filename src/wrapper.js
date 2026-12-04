@@ -15,7 +15,13 @@ import { ICON_PACKS } from "./icons.js";
 import { WaveBar } from "./bars.js";
 
 // Tauri's JavaScript API (available because withGlobalTauri is on)
-const { invoke, convertFileSrc } = window.__TAURI__.core;
+const { invoke: invokeRaw, convertFileSrc } = window.__TAURI__.core;
+// This page also runs in a window of its own that shows only Toast & Jams
+// (lib.rs, `open_jams`). There it leaves the Wrapper's own window alone:
+// nothing it would tell the app about the Wrapper (its hole, its colors,
+// Roon's window) goes out.
+const SOLO = window.__TAURI__.window.getCurrentWindow().label === "toastjams";
+const invoke = SOLO ? (cmd, args) => (/^wrapper_/.test(cmd) ? Promise.reject("not in this window") : invokeRaw(cmd, args)) : invokeRaw;
 const { listen } = window.__TAURI__.event;
 const appWindow = window.__TAURI__.window.getCurrentWindow();
 
@@ -469,6 +475,8 @@ function showVolume(value, kind) {
   volumeValue.textContent = kind === "db" ? `${value} dB` : `${value}`;
 }
 
+// (Toast & Jams is in album colors whatever the app is on, while it is open: `colorsForced`)
+let colorsForced = false;
 // Album colors, when the Toaster uses them
 async function applyColors() {
   const key = artKey;
@@ -487,7 +495,7 @@ async function applyColors() {
   albumAccent = palette?.["--accent"] ?? null;
   paintColors(
     document.documentElement,
-    colorsMode === "album" && palette ? palette : colorsMode === "custom" ? customPalette(customAccent, customBackground, darkScheme.matches) : {},
+    (colorsMode === "album" || colorsForced) && palette ? palette : colorsMode === "custom" ? customPalette(customAccent, customBackground, darkScheme.matches) : {},
   );
   layoutStage();
 }
@@ -2354,7 +2362,8 @@ const BAR_INPUTS = { seek, volume };
 // A bar's color: the app's, the playing album's, or one the user picked.
 // Not picked yet: whatever the app's Colors setting is.
 function barColor(p) {
-  const mode = p.color || (colorsMode === "album" ? "album" : "app");
+  // (Toast & Jams open: every bar is the playing album's, like the page around it)
+  const mode = colorsForced ? "album" : p.color || (colorsMode === "album" ? "album" : "app");
   const color = mode === "custom" ? p.customColor || appAccent() : mode === "album" ? albumAccent || appAccent() : appAccent();
   return { mode, color };
 }
@@ -4529,7 +4538,13 @@ listen("wrapped-settings-changed", (event) => {
   const ownWas = !!wrappedSettings?.sharedGeneral;
   const listsWas = wrappedSettings?.discoverHere !== false;
   const thumbsWere = diveThumbsOn();
+  const pagesWere = `${tjOn()}${lostOn()}`;
   wrappedSettings = event.payload;
+  // (Toast & Jams or Lost Songs switched on or off: the side menu and the top bar gain or lose the entry)
+  if (`${tjOn()}${lostOn()}` !== pagesWere && !wrapped.hidden) {
+    fillWrappedSide();
+    fillWrappedNav();
+  }
   // (a Deep Dive song's thumbs switched on or off)
   if (diveThumbsOn() !== thumbsWere && ratingReady) renderRating();
   // (Discover's lists switched on or off for the profile in use)
@@ -5021,6 +5036,7 @@ libraryBtn.addEventListener("click", async (event) => {
 function setLibraryStatus(status) {
   const was = libraryReady;
   libraryReady = status.state === "ready";
+  if (libraryReady) tjWarm();
   if (!libraryReady) {
     libraryTracks = {}; // states are only valid per connection
     waveforms = {};
@@ -6133,6 +6149,7 @@ function diveIcon() {
 
 const WRAPPED_ICONS = {
   // (Lucide "clock-plus" and "tag")
+  lostsongs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 2 20 20"/><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"/><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/></svg>',
   listenlater: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6v6l3.644 1.822"/><path d="M16 19h6"/><path d="M19 16v6"/><path d="M21.92 13.267a10 10 0 1 0-8.653 8.653"/></svg>',
   tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>',
   // (Lucide "tags")
@@ -6150,6 +6167,7 @@ const WRAPPED_ICONS = {
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
   playlists: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></svg>',
   settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>',
+  toastjams: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 10a6 6 0 0 1 12 0v9a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1z"/><path d="M10 13h4"/><path d="M10 16h4"/></svg>',
   history: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>',
   close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
 };
@@ -6213,6 +6231,7 @@ function wrappedSideGroups() {
   // (with tier 2, Radio lives inside Deep Dive)
   browse.push(tier2Ready() ? { page: "deepdive", label: "Deep Dive", icon: "deepdive" } : { page: "radio", label: "Radio", icon: "radio" });
   browse.push({ page: "history", label: "History", icon: "history" });
+  if (tjInMenus()) browse.push({ page: "toastjams", label: "Toast & Jams", icon: "toastjams" });
   browse.push({ page: "settings", label: "Settings", icon: "settings" });
   const library = [
     { page: "genres", label: "Genres", icon: "genres" },
@@ -6223,6 +6242,7 @@ function wrappedSideGroups() {
     { page: "listenlater", label: "Listen Later", icon: "listenlater" },
     { page: "tags", label: "Tags", icon: "tag" },
   ];
+  if (lostOn()) library.push({ page: "lostsongs", label: "Lost Songs", icon: "lostsongs" });
   return [
     ["Wrapped Features", browse],
     ["Your library", library],
@@ -6634,6 +6654,8 @@ function wrappedHeading(title, sub) {
   // (the whole line on hover, when the bar cuts it short)
   wrappedTitle.title = title || "";
   wrappedSub.title = sub || "";
+  // (the corner toaster is not shown on the page it invites to)
+  tjInvitePaint(title);
 }
 
 function wrappedNote(text, className = "wrapped-note") {
@@ -12005,6 +12027,191 @@ WRAPPED_PAGES.listenlater = async function () {
   );
 };
 
+// ----- Lost songs: what the library still lists but Roon can no longer
+// play (the streaming service dropped it, or the file is gone), by album.
+// Read from Wrapped's copy of the library; nothing here changes Roon. -----
+
+const LOST_SOURCES = { qobuz: "Qobuz", tidal: "TIDAL", local: "your own files", streaming: "a streaming service", other: "elsewhere" };
+let lostSort = "plays";
+
+WRAPPED_PAGES.lostsongs = async function () {
+  wrappedHeading("Lost Songs", "What your library can no longer play");
+  const ticket = ++wrappedTicket;
+  wrappedBody.append(wrappedNote("Loading..."));
+  let rows, status;
+  try {
+    [rows, status] = await Promise.all([invoke("wrapped_library_tracks"), invoke("wrapped_library_status").catch(() => null)]);
+  } catch (err) {
+    if (ticket === wrappedTicket) wrappedFailed(err);
+    return;
+  }
+  if (ticket !== wrappedTicket) return;
+  wrappedBody.replaceChildren();
+  const n = (x) => x.toLocaleString();
+  const songs = (x) => `${n(x)} song${x === 1 ? "" : "s"}`;
+  const read = status?.syncedAt ? `Library read ${new Date(status.syncedAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}.` : "";
+  if (!rows.length) return wrappedBody.append(wrappedNote("Wrapped has no copy of your library yet. It reads one when Hearts & Library is connected."));
+  // (by album: the lost songs, and how many songs of the album the library has at all)
+  const whole = new Map();
+  const key = (r) => r.albumId ?? `${r.albumArtist || r.artist}|${r.album}`;
+  for (const r of rows) whole.set(key(r), (whole.get(key(r)) || 0) + 1);
+  const albums = new Map();
+  for (const r of rows) {
+    if (!r.unavailable) continue;
+    let a = albums.get(key(r));
+    if (!a) albums.set(key(r), (a = { albumId: r.albumId, title: r.album || "Unknown album", artist: r.albumArtist || r.artist || "", imageKey: r.imageKey, source: r.source, all: whole.get(key(r)), songs: [], plays: 0, hearts: 0 }));
+    a.songs.push(r);
+    a.plays += r.plays || 0;
+    if (r.favorite) a.hearts++;
+  }
+  const list = [...albums.values()];
+  const lost = list.reduce((sum, a) => sum + a.songs.length, 0);
+  // A copy read before Wrapped knew what a lost song looks like has none
+  // marked: the library is read again first (a few minutes), and the page
+  // draws itself when that is done
+  if (!lost && status && !status.lostKnown) {
+    wrappedHeading("Lost Songs", "Your library needs to be read once more");
+    const note = wrappedNote("Wrapped's copy of your library is from before it could tell which songs are lost. Reading it again takes a few minutes and changes nothing in Roon.");
+    const go = document.createElement("button");
+    go.className = "wrapped-button";
+    go.textContent = "Read my library";
+    const wait = () => {
+      go.disabled = true;
+      go.textContent = "Reading your library...";
+      const watch = setInterval(async () => {
+        if (ticket !== wrappedTicket) return clearInterval(watch);
+        const now = await invoke("wrapped_library_status").catch(() => null);
+        if (!now || now.syncing) return;
+        clearInterval(watch);
+        if (ticket !== wrappedTicket) return;
+        wrappedBody.replaceChildren();
+        if (now.lostKnown) return WRAPPED_PAGES.lostsongs();
+        wrappedBody.append(wrappedNote("The library could not be read. Try again when Hearts & Library is connected.", "wrapped-note error"));
+      }, 3000);
+    };
+    go.addEventListener("click", async () => {
+      try {
+        await invoke("wrapped_library_sync");
+        wait();
+      } catch (err) {
+        wrappedToast(String(err));
+      }
+    });
+    wrappedBody.append(note, go);
+    // (already being read, for this or another reason)
+    if (status.syncing) wait();
+    return;
+  }
+  if (!lost) {
+    wrappedHeading("Lost Songs", "Nothing lost");
+    return wrappedBody.append(wrappedNote(`Everything in your library can still be played. ${read}`));
+  }
+  wrappedHeading("Lost Songs", `${songs(lost)} on ${n(list.length)} album${list.length === 1 ? "" : "s"} can no longer be played`);
+  const by = {};
+  for (const a of list) by[a.source] = (by[a.source] || 0) + a.songs.length;
+  const from = Object.entries(by).sort((x, y) => y[1] - x[1]).map(([source, count]) => `${n(count)} from ${LOST_SOURCES[source] || source}`).join(", ");
+  const hearts = list.reduce((sum, a) => sum + a.hearts, 0);
+  const played = list.reduce((sum, a) => sum + a.songs.filter((r) => r.plays).length, 0);
+  wrappedBody.append(
+    wrappedNote(
+      `Roon keeps these in your library, but they are gone: a streaming service stopped offering them, or a file is missing. ${from}. ${hearts ? `${n(hearts)} of them you hearted. ` : ""}${played ? `${n(played)} you had played. ` : ""}${read}`,
+    ),
+  );
+  // How to sort them
+  const tabs = document.createElement("div");
+  tabs.className = "wrapped-tabs small lost-sort";
+  const box = document.createElement("div");
+  box.className = "lost-albums";
+  const fill = () => {
+    const order = {
+      plays: (x, y) => y.plays - x.plays || y.hearts - x.hearts || x.artist.localeCompare(y.artist) || x.title.localeCompare(y.title),
+      hearts: (x, y) => y.hearts - x.hearts || y.plays - x.plays || x.artist.localeCompare(y.artist),
+      artist: (x, y) => x.artist.localeCompare(y.artist) || x.title.localeCompare(y.title),
+      size: (x, y) => y.songs.length - x.songs.length || x.artist.localeCompare(y.artist),
+    }[lostSort];
+    box.replaceChildren(...list.slice().sort(order).map(one));
+  };
+  for (const [value, label] of [
+    ["plays", "Most played"],
+    ["hearts", "Hearted first"],
+    ["artist", "By artist"],
+    ["size", "Most songs lost"],
+  ]) {
+    const pill = document.createElement("button");
+    pill.className = `wrapped-tab${lostSort === value ? " selected" : ""}`;
+    pill.textContent = label;
+    pill.addEventListener("click", () => {
+      lostSort = value;
+      for (const other of tabs.children) other.classList.toggle("selected", other === pill);
+      fill();
+    });
+    tabs.append(pill);
+  }
+  const one = (a) => {
+    const item = document.createElement("div");
+    item.className = "lost-album";
+    const head = document.createElement("div");
+    head.className = "lost-head";
+    const art = wrappedArt(a.imageKey, 88, a.title);
+    art.classList.add("small");
+    const text = document.createElement("span");
+    text.className = "lost-text";
+    const title = document.createElement("span");
+    title.className = "lost-title";
+    title.textContent = a.title;
+    const sub = document.createElement("span");
+    sub.className = "lost-sub";
+    const part = a.songs.length >= a.all ? (a.all === 1 ? "The song is gone" : `All ${n(a.all)} songs gone`) : `${n(a.songs.length)} of ${n(a.all)} songs gone`;
+    sub.textContent = [a.artist, part, a.plays ? `${n(a.plays)} play${a.plays === 1 ? "" : "s"}` : "", a.hearts ? `${n(a.hearts)} hearted` : ""].filter(Boolean).join(" · ");
+    text.append(title, sub);
+    const source = document.createElement("span");
+    source.className = "lost-source";
+    source.textContent = { qobuz: "Qobuz", tidal: "TIDAL", local: "File" }[a.source] || "";
+    // (where a copy can be bought: a search on Bandcamp, in the browser)
+    const buy = document.createElement("button");
+    buy.className = "lost-buy";
+    buy.textContent = "Search Bandcamp";
+    buy.title = `Looks for "${a.artist} ${a.title}" on Bandcamp, in your browser`;
+    buy.addEventListener("click", (event) => {
+      event.stopPropagation();
+      invoke("plugin:opener|open_url", { url: `https://bandcamp.com/search?q=${encodeURIComponent(`${a.artist} ${a.title}`.trim())}&item_type=a` }).catch((err) => wrappedToast(String(err)));
+    });
+    const arrow = document.createElement("span");
+    arrow.className = "lost-arrow";
+    arrow.textContent = "›";
+    head.append(art, text, source, buy, arrow);
+    head.title = "Show the songs";
+    const tracks = document.createElement("div");
+    tracks.className = "lost-songs";
+    tracks.hidden = true;
+    head.addEventListener("click", () => {
+      if (!tracks.children.length) {
+        for (const r of a.songs.slice().sort((x, y) => (x.mediaNumber || 1) - (y.mediaNumber || 1) || (x.trackNumber || 0) - (y.trackNumber || 0))) {
+          const row = document.createElement("div");
+          row.className = "lost-song";
+          const no = document.createElement("span");
+          no.className = "lost-no";
+          no.textContent = r.trackNumber || "";
+          const name = document.createElement("span");
+          name.className = "lost-name";
+          name.textContent = r.title;
+          const more = document.createElement("span");
+          more.className = "lost-more";
+          more.textContent = [r.favorite ? "♥" : "", r.plays ? `${n(r.plays)} play${r.plays === 1 ? "" : "s"}` : "", r.lengthSeconds ? formatTime(r.lengthSeconds) : ""].filter(Boolean).join("  ·  ");
+          row.append(no, name, more);
+          tracks.append(row);
+        }
+      }
+      tracks.hidden = !tracks.hidden;
+      item.classList.toggle("open", !tracks.hidden);
+    });
+    item.append(head, tracks);
+    return item;
+  };
+  fill();
+  wrappedBody.append(tabs, box, wrappedNote("To take them out of your library, Roon has its own clean-up under Settings, Library. Wrapped removes nothing.", "wrapped-note small"));
+};
+
 // ----- Genres: Wrapped's own (the tags tags.rs keeps for your artists) or
 // Roon's (Settings' Genres picks). Both through genreBrowser below. -----
 
@@ -12823,7 +13030,14 @@ WRAPPED_PAGES.history = async function (entry) {
   // doesn't move down while it runs)
   progress.classList.add("wrapped-history-progress");
   // (the Banned / History button right of the tabs it swaps)
-  tabsRow.append(tabs, bannedTabs, swap, progress, reload);
+  // (the year in review, any time of the year: between the tabs and the button)
+  const jams = document.createElement("button");
+  jams.className = "wrapped-button small tj-history-link";
+  jams.textContent = `Toast & Jams ${tjDoneYear()}`;
+  jams.title = "Your year in Roon";
+  jams.hidden = !tjOn();
+  jams.addEventListener("click", () => openWrappedPage({ page: "toastjams", year: tjDoneYear() }));
+  tabsRow.append(tabs, bannedTabs, swap, jams, progress, reload);
   wrappedBody.append(tabsRow, holder);
   // Progress of a sync (started here or elsewhere), while this page shows
   const unlisten = await listen("wrapped-history", (event) => {
@@ -12841,6 +13055,3269 @@ WRAPPED_PAGES.history = async function (entry) {
   });
   if (historyStatus.syncing) historyProgress(progress, { loaded: 0, wanted: historyStatus.complete ? 0 : historyStatus.total || 0, done: false });
   else if (!historyStatus.plays) sync(false);
+  show();
+};
+
+// ----- Toast & Jams: the year in review. Plain lists for now (the numbers
+// first, the looks later). The page does the counting from the plays of the
+// year (`wrapped_year_plays`), since days, months and hours are this
+// computer's own clock's -----
+
+// A year here runs from December to December, as Spotify's does: 2026 is
+// December 1, 2025 up to December 1, 2026. Counted from January, the year
+// looked back on in December would always be short of its last month.
+const tjFrom = (year) => new Date(year - 1, 11, 1).getTime();
+const tjTo = (year) => new Date(year, 11, 1).getTime();
+const tjYearOf = (ms) => new Date(ms).getFullYear() + (new Date(ms).getMonth() === 11 ? 1 : 0);
+// (the year's months in its own order, December first)
+const TJ_MONTHS = [11, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const tjSpan = (year) => `December ${year - 1} to November ${year}`;
+
+const TJ_TABS = [
+  ["overview", "Overview"],
+  ["artists", "Top artists"],
+  ["albums", "Top albums"],
+  ["songs", "Top songs"],
+  ["genres", "Genres"],
+  ["months", "Months"],
+  ["days", "Days"],
+  ["eras", "Eras"],
+  ["years", "Years"],
+  ["playlist", "Playlist"],
+  ["card", "Your card"],
+];
+// (how many songs a year's playlist holds)
+const TJ_PLAYLIST_SONGS = 100;
+// (the sections in several parts, and how many songs of a section go in the Full experience's queue)
+const TJ_PARTS = { artists: 2, songs: 2, genres: 2, days: 4, eras: 3 };
+// (a section offers this many songs, best first; it gets the first three that no section before it has)
+const TJ_SOUND_SONGS = 8;
+// (parts that carry on with the song of the part before: the top artist's and the top song's own part)
+const TJ_SOUND_SAME = new Set(["artists:1", "songs:1"]);
+
+// Something is being worked on, big and in the middle: moving bars, what is
+// happening, and a line under it for the step
+function tjLoading(text, step = "") {
+  const box = document.createElement("div");
+  box.className = "tj-loading";
+  const bars = document.createElement("div");
+  bars.className = "tj-eq";
+  for (let i = 0; i < 5; i++) bars.append(document.createElement("i"));
+  const words = document.createElement("strong");
+  words.textContent = text;
+  const small = document.createElement("span");
+  small.className = "tj-loading-step";
+  small.textContent = step;
+  box.append(bars, words, small);
+  return box;
+}
+const TJ_SOURCES = { local: "Your own files", qobuz: "Qobuz", tidal: "TIDAL", streaming: "Streaming", other: "Other" };
+const tjOn = () => wrappedSettings?.toastJams !== false;
+// Toast & Jams has its own entry in the side menu and the top bar while the
+// year is fresh, in December and January (the months the corner toaster
+// shows). The rest of the year it lives on the History page, behind its button
+const tjInMenus = () => tjOn() && [11, 0].includes(new Date().getMonth());
+const lostOn = () => wrappedSettings?.lostSongs !== false;
+const tjSoundOn = () => wrappedSettings?.toastJamsSound !== false;
+const tjColorsOn = () => wrappedSettings?.toastJamsColors !== false;
+const tjBackdropsOn = () => wrappedSettings?.toastJamsBackdrops !== false;
+// What moves behind each page (drawn in CSS, in the accent color): the
+// look's name, and how many pieces it is made of
+const TJ_BACKDROPS = {
+  start: ["glow", 3],
+  overview: ["rings", 1],
+  artists: ["rays", 2],
+  albums: ["vinyl", 2],
+  songs: ["bars", 30],
+  genres: ["tags", 21],
+  months: ["year", 12],
+  days: ["clock", 2],
+  eras: ["floor", 2],
+  years: ["stars", 2],
+  playlist: ["notes", 28],
+  card: ["holo", 1],
+};
+const TJ_NOTES = ["♪", "♫", "♩", "♬", "♭", "♯", "♪", "♫"];
+function tjBackdrop(box, view) {
+  const [look, count] = (tjBackdropsOn() && TJ_BACKDROPS[view]) || ["", 0];
+  if (box.dataset.look === look) return;
+  box.dataset.look = look;
+  box.className = `tj-bg ${look}`;
+  const pieces = [];
+  for (let n = 0; n < count; n++) {
+    const piece = document.createElement("i");
+    // (each piece its own pace and place, the same every time: no dice)
+    const a = ((n * 37) % 17) / 17;
+    const b = ((n * 53 + 5) % 23) / 23;
+    piece.style.setProperty("--a", a.toFixed(3));
+    piece.style.setProperty("--b", b.toFixed(3));
+    piece.style.setProperty("--n", n);
+    // (falling notes: each piece is a column of them, the same ones every time)
+    if (look === "notes") piece.textContent = Array.from({ length: 9 + ((n * 5) % 8) }, (_, k) => TJ_NOTES[(n * 7 + k * 3 + ((n * k) % 5)) % TJ_NOTES.length]).join(String.fromCharCode(10));
+    pieces.push(piece);
+  }
+  box.replaceChildren(...pieces);
+  if (look) box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, easing: "ease-out" });
+}
+// (the visit to the page that has the album colors on, by its ticket)
+let tjColorsOwner = 0;
+// (a year's plays, kept while the page is open; a new visit reads again)
+// A year's plays, once read, are kept for as long as Toasted runs: coming
+// back to the page or to a year shows it at once. A year is read again only
+// when its play counts have changed since (`tjYearStamps`, from the marks).
+let tjYears = new Map();
+const tjYearStamps = new Map();
+
+function tjLoad(year) {
+  if (!tjYears.has(year)) {
+    const from = tjFrom(year);
+    const to = tjTo(year);
+    // (Living Queue's silent track is Toasted's own, not listening)
+    tjYears.set(
+      year,
+      invoke("wrapped_year_plays", { from, to }).then((got) => ({ ...got, plays: got.plays.filter((p) => !(p.title === "Living Queue" && p.artist === "Roon: Toasted")) })),
+    );
+    // (a read that failed is not kept)
+    tjYears.get(year).catch(() => tjYears.delete(year));
+  }
+  return tjYears.get(year);
+}
+
+// "1,234 min (20 h 34 min)"
+function tjTime(seconds) {
+  const min = Math.round(seconds / 60);
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  return `${min.toLocaleString()} min (${h.toLocaleString()} h ${min % 60} min)`;
+}
+const tjDate = (ms, year = true) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: year ? "numeric" : undefined });
+const tjDayKey = (ms) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const tjPercent = (part, whole) => (whole ? `${Math.round((part / whole) * 100)}%` : "");
+
+// Everything counted from a year's plays. `plays` (the number) is the plays
+// that count as a listen (60% of the song, pieces of one listen put
+// together: `counted` in wrapped.rs); the time is everything heard
+// Names Roon puts where a compilation has no one artist
+const TJ_NO_ARTIST = new Set(["various artists", "various", "va", "unknown artist", "[unknown]"]);
+
+function tjCount(plays) {
+  const group = (keyOf, nameOf) => {
+    const rows = new Map();
+    for (const p of plays) {
+      const key = keyOf(p);
+      if (!key) continue;
+      let row = rows.get(key);
+      if (!row) rows.set(key, (row = { name: nameOf(p), artist: p.artist, plays: 0, seconds: 0, first: p.at, songs: new Set(), albumId: null, performerId: null, imageKey: null, artistFirst: p.artistFirst, songFirst: p.songFirst }));
+      if (p.counts) row.plays += 1;
+      row.seconds += p.seconds || 0;
+      row.songs.add(`${p.title.toLowerCase()}\n${p.artist.toLowerCase()}`);
+      row.albumId ??= p.albumId;
+      row.performerId ??= p.performerId;
+      row.imageKey ??= p.imageKey;
+    }
+    return [...rows.values()].filter((r) => r.plays > 0).sort((a, b) => b.plays - a.plays || b.seconds - a.seconds);
+  };
+  const lower = (s) => (s || "").toLowerCase();
+  const out = {
+    plays,
+    counted: plays.filter((p) => p.counts).length,
+    seconds: plays.reduce((n, p) => n + (p.seconds || 0), 0),
+    noTime: plays.filter((p) => p.seconds == null).length,
+    scrobbles: plays.filter((p) => p.scrobble).length,
+    // ("Various Artists" is what Roon files a compilation under, not somebody played: its plays count
+    // for the time, the albums and the songs, but it is no artist to rank)
+    artists: group((p) => (TJ_NO_ARTIST.has(lower(p.artist).trim()) ? "" : lower(p.artist)), (p) => p.artist),
+    albums: group((p) => (p.album ? `${lower(p.album)}\n${lower(p.artist)}` : ""), (p) => p.album),
+    songs: group((p) => (p.title ? `${lower(p.title)}\n${lower(p.artist)}` : ""), (p) => p.title),
+  };
+  return out;
+}
+// A plain table: `heads` are the column names, a row is a list of cells; a
+// cell is text, or { text, open } for one that opens a page, or { text,
+// num: true } for a number (right-aligned)
+function tjTable(heads, rows) {
+  const table = document.createElement("table");
+  table.className = "tj-table";
+  const head = table.createTHead().insertRow();
+  for (const h of heads) {
+    const th = document.createElement("th");
+    th.textContent = typeof h === "string" ? h : h.text;
+    if (h.num) th.className = "num";
+    if (h.tip) th.title = h.tip;
+    head.append(th);
+  }
+  const body = table.createTBody();
+  for (const cells of rows) {
+    const tr = body.insertRow();
+    for (const cell of cells) {
+      const td = tr.insertCell();
+      const c = cell != null && typeof cell === "object" ? cell : { text: cell };
+      td.textContent = c.text == null ? "" : String(c.text);
+      if (c.num) td.className = "num";
+      if (c.lfm) td.append(" ", tjLfm());
+      if (c.roon) td.append(" ", tjRoon());
+      if (c.open) {
+        td.classList.add("tj-open");
+        td.addEventListener("click", c.open);
+      }
+      // (a cell filled in once its row is looked at: `later` gives { text, tip } or nothing)
+      if (c.later) {
+        td.classList.add("tj-late");
+        const seen = new IntersectionObserver((hits) => {
+          if (!hits.some((h) => h.isIntersecting)) return;
+          seen.disconnect();
+          c.later().then((late) => {
+            if (!late) return;
+            td.textContent = late.text;
+            if (late.tip) td.title = late.tip;
+          });
+        });
+        seen.observe(td);
+      }
+    }
+  }
+  return table;
+}
+// The mark on a year filled in from Last.fm
+function tjLfm() {
+  const mark = document.createElement("span");
+  mark.className = "tj-lfm";
+  mark.textContent = "L.FM";
+  mark.title = "Filled in from your Last.fm scrobbles";
+  return mark;
+}
+// (a year gets the mark when at least this much of it comes from Last.fm)
+const TJ_LFM_SHARE = 0.2;
+// The mark on a year that is Roon's own: Roon's wordmark in one color, the text's (white on a dark page,
+// black on a light one)
+const TJ_ROON_LOGO = '<svg viewBox="0 8.2 24 7.6" fill="currentColor" aria-hidden="true"><path d="M3.29045 9.19816c.138-.02376.23432-.17068.23432-.32064a.31246.31246 0 0 0-.18305-.299s-.0877-.05976-.5772-.05976C1.05931 8.51876 0 9.59844 0 11.3365v3.79832a.35555.35555 0 0 0 .71104 0v-3.79832c0-1.37753.84717-2.1881 2.1359-2.1362.08608.00351.3352.0243.4435-.00213zm17.89042-.69322c-1.64076 0-2.8316 1.19085-2.8316 2.83161v3.79832a.35555.35555 0 1 0 .71103 0v-3.79832c0-1.22151.89185-2.10808 2.12057-2.10808 1.22158 0 2.10815.88657 2.10815 2.10808v3.79832a.35549.35549 0 1 0 .71098 0v-3.79832c0-1.64076-1.18557-2.8316-2.81913-2.8316Zm-6.89807 0c-1.83654 0-3.3305 1.57798-3.3305 3.51768 0 1.91213 1.49402 3.4678 3.3305 3.4678 1.84333 0 3.34306-1.55567 3.34306-3.4678 0-1.9397-1.49967-3.51768-3.34306-3.51768zm2.61953 3.51768c0 1.53385-1.17514 2.78167-2.61953 2.78167-1.44438 0-2.61953-1.24788-2.61953-2.78167 0-1.56136 1.17515-2.83161 2.61953-2.83161 1.44439 0 2.61953 1.27024 2.61953 2.83161zM6.87328 8.50494c-1.83654 0-3.33063 1.57798-3.33063 3.51768 0 1.91213 1.49409 3.4678 3.33063 3.4678 1.84334 0 3.343-1.55567 3.343-3.4678 0-1.9397-1.49966-3.51768-3.343-3.51768zm2.61947 3.51768c0 1.53385-1.17514 2.78167-2.61953 2.78167-1.44438 0-2.61953-1.24788-2.61953-2.78167 0-1.56136 1.17515-2.83161 2.61953-2.83161 1.44439 0 2.61953 1.27024 2.61953 2.83161z"/></svg>';
+function tjRoon() {
+  const mark = document.createElement("span");
+  mark.className = "tj-roon";
+  mark.title = "From Roon's own play history";
+  mark.innerHTML = TJ_ROON_LOGO;
+  return mark;
+}
+function tjSection(title, ...children) {
+  const box = document.createElement("section");
+  box.className = "tj-section";
+  const h = document.createElement("h3");
+  h.textContent = title;
+  box.append(h, ...children.filter(Boolean));
+  return box;
+}
+const tjArtistCell = (row) => ({ text: row.artist ?? row.name, open: () => openFromHistory("artist", { name: row.artist ?? row.name, performerId: row.performerId }) });
+const tjAlbumCell = (row, text = row.name) => (row.albumId ? { text, open: () => openFromHistory("album", { albumId: row.albumId }) } : text);
+const tjNum = (n) => ({ text: typeof n === "number" ? n.toLocaleString() : n, num: true });
+const tjTop = (rows) => (rows[0] ? `${rows[0].name} (${rows[0].plays.toLocaleString()})` : "");
+
+// ----- The look: one thing big in the middle of a section (a number, or
+// the first place with its picture), the next few under it, and everything
+// else behind "Show everything" -----
+
+// The library's artists by name, for their pictures (read once)
+let tjArtistMap = null;
+const tjArtists = () =>
+  (tjArtistMap ??= invoke("wrapped_library_artists")
+    .then((list) => new Map(list.map((a) => [a.name.toLowerCase(), a])))
+    .catch(() => new Map()));
+// A picture `size` wide: an album's cover (by its image key), or an artist's
+// (by name): round, or with `wide` Roon's banner of the artist at its own
+// shape (round after all when Roon has no banner)
+function tjArt({ imageKey, artist, name }, size, wide) {
+  const box = document.createElement("div");
+  box.className = `tj-art${artist ? (wide ? " wide" : " round") : ""}`;
+  box.style.setProperty("--tj-art", `${size}px`);
+  if (!artist) {
+    const art = wrappedArt(imageKey, size * 2, name, false);
+    if (wide && imageKey) {
+      // (a genre's picture as a banner, like the top artist's; square when Roon has no wide cut of it)
+      box.classList.add("wide");
+      const img = document.createElement("img");
+      img.alt = "";
+      img.addEventListener("error", () => {
+        box.classList.remove("wide");
+        box.style.setProperty("--tj-art", "190px");
+        box.replaceChildren(art);
+      });
+      img.src = `${convertFileSrc(imageKey, "roonimg")}?width=1024&height=1024&src=broker&shape=16by7&v=1`;
+      box.append(img);
+      return box;
+    }
+    box.append(art);
+    return box;
+  }
+  tjArtists().then((map) => {
+    const a = map.get(artist.toLowerCase());
+    const art = wrappedArt(a ? artistPictures(a) : null, size * 2, artist, true);
+    // Roon's banner of the artist first (the wide picture at the top of its
+    // artist page, nearly always the band itself where the avatar is often
+    // a logo), its middle in the circle; the avatar when there is none
+    const keys = a ? [artistPictures(a)].flat().filter(Boolean) : [];
+    if (keys.length) {
+      const img = document.createElement("img");
+      img.alt = "";
+      let at = 0;
+      const load = () => (img.src = `${convertFileSrc(keys[at], "roonimg")}?width=1024&height=1024&src=broker&shape=16by7&v=1`);
+      img.addEventListener("error", () => {
+        if (++at < keys.length) return load();
+        box.classList.replace("wide", "round");
+        box.replaceChildren(art);
+      });
+      load();
+      box.replaceChildren(img);
+      return;
+    }
+    box.classList.replace("wide", "round");
+    box.replaceChildren(art);
+    // (an artist not in the library: a picture from outside, as on the artist pages)
+    if (!a)
+      outsidePicture(artist).then((url) => {
+        if (!url) return;
+        const img = document.createElement("img");
+        img.alt = "";
+        img.src = url;
+        art.replaceChildren(img);
+      });
+  });
+  return box;
+}
+// The middle of a section. `count`: a number that counts up into `big`
+// (with `unit` after it); `open` makes the title a way to its page
+function tjHero({ kicker, art, big, count, unit, title, open, openBig, sub }) {
+  const box = document.createElement("div");
+  box.className = "tj-hero";
+  const add = (tag, className, text) => {
+    const el = document.createElement(tag);
+    el.className = className;
+    el.textContent = text;
+    box.append(el);
+    return el;
+  };
+  if (kicker) add("p", "tj-kicker", kicker);
+  if (art) {
+    box.append(art);
+    // (the picture opens what the title under it opens)
+    if (open && title) {
+      art.classList.add("tj-open");
+      art.addEventListener("click", open);
+    }
+  }
+  if (count != null) {
+    const el = add("div", "tj-big", "");
+    const number = document.createElement("span");
+    el.append(number);
+    if (unit) {
+      const u = document.createElement("small");
+      u.textContent = unit;
+      el.append(u);
+    }
+    // The number rolls up from the moment it is on the page (the hero is
+    // made a little before it is shown: counting from its making left it
+    // sitting at 0 and then jumping to the end)
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const made = performance.now();
+    let started = null;
+    let done = still;
+    const tick = (now) => {
+      if (done) return;
+      if (!number.isConnected) {
+        if (now - made < 6000) requestAnimationFrame(tick);
+        return;
+      }
+      started ??= now;
+      const t = Math.max(0, Math.min(1, (now - started) / 1400));
+      number.textContent = Math.round(count * (1 - Math.pow(1 - t, 3))).toLocaleString();
+      if (t < 1) requestAnimationFrame(tick);
+      else done = true;
+    };
+    // (it starts a good way up, so that it is moving at first sight)
+    number.textContent = still ? count.toLocaleString() : Math.round(count * 0.35).toLocaleString();
+    requestAnimationFrame(tick);
+    // (a window that isn't showing draws no frames: the number is there all the same)
+    setTimeout(() => {
+      if (started != null) return;
+      done = true;
+      number.textContent = count.toLocaleString();
+    }, 2500);
+  } else if (big) {
+    const el = add("div", "tj-big", big);
+    // (the big thing itself can be clicked, like the cards under it)
+    if (openBig) {
+      el.classList.add("tj-open");
+      el.setAttribute("role", "button");
+      el.addEventListener("click", openBig);
+    }
+  }
+  if (title) {
+    const el = add("h2", "tj-hero-title", title);
+    if (open) {
+      el.classList.add("tj-open");
+      el.addEventListener("click", open);
+    }
+  }
+  if (sub) add("p", "tj-hero-sub", sub);
+  return box;
+}
+// The places after the first: `rows` of { place, art, title, sub, value, open }
+function tjRanks(rows) {
+  const list = document.createElement("div");
+  list.className = "tj-ranks";
+  for (const r of rows) {
+    const row = document.createElement(r.open ? "button" : "div");
+    row.className = "tj-rank";
+    const place = document.createElement("span");
+    place.className = "tj-rank-place";
+    place.textContent = r.place;
+    const words = document.createElement("span");
+    words.className = "tj-rank-words";
+    const title = document.createElement("strong");
+    title.textContent = r.title;
+    words.append(title);
+    if (r.sub) {
+      const sub = document.createElement("span");
+      sub.textContent = r.sub;
+      words.append(sub);
+      // (a part that comes in later, like "35x the average listener")
+      if (r.later)
+        r.later.then((late) => {
+          if (!late) return;
+          const more = document.createElement("em");
+          more.className = "tj-rank-late";
+          more.textContent = late.text;
+          if (late.tip) more.title = late.tip;
+          sub.append(" · ", more);
+        });
+    }
+    const value = document.createElement("span");
+    value.className = "tj-rank-value";
+    value.textContent = r.value;
+    row.append(place, ...(r.art ? [r.art] : []), words, value);
+    if (r.open) row.addEventListener("click", r.open);
+    list.append(row);
+  }
+  return list;
+}
+// A row of small numbers under the middle: `tiles` of [value, label]
+function tjTiles(tiles) {
+  const row = document.createElement("div");
+  row.className = "tj-tiles";
+  for (const [value, label] of tiles) {
+    const tile = document.createElement("div");
+    tile.className = "tj-tile";
+    const b = document.createElement("strong");
+    b.textContent = value;
+    const l = document.createElement("span");
+    l.textContent = label;
+    tile.append(b, l);
+    row.append(tile);
+  }
+  return row;
+}
+// Everything else of a section, shown when asked for
+function tjMore(label, ...nodes) {
+  const box = document.createElement("div");
+  box.className = "tj-more";
+  const button = document.createElement("button");
+  button.className = "tj-more-button";
+  const words = document.createElement("span");
+  words.textContent = label;
+  const arrow = document.createElement("span");
+  arrow.className = "tj-more-arrow";
+  button.append(words, arrow);
+  const inside = document.createElement("div");
+  inside.className = "tj-more-inside";
+  inside.hidden = true;
+  inside.append(...nodes.filter(Boolean));
+  button.addEventListener("click", () => {
+    inside.hidden = !inside.hidden;
+    words.textContent = inside.hidden ? label : "Show less";
+    box.classList.toggle("open", !inside.hidden);
+    // (a long list: from its button down)
+    if (!inside.hidden) tjReveal(box, "start");
+  });
+  box.append(button, inside);
+  return box;
+}
+const tjHours = (seconds) => {
+  const min = Math.round(seconds / 60);
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60).toLocaleString()} h ${min % 60} min`;
+};
+
+function tjOverview(c, year) {
+  const plays = c.plays;
+  const from = tjFrom(year);
+  const days = new Map();
+  for (const p of plays) {
+    const key = tjDayKey(p.at);
+    let d = days.get(key);
+    if (!d) days.set(key, (d = { at: p.at, seconds: 0, plays: 0 }));
+    d.seconds += p.seconds || 0;
+    if (p.counts) d.plays += 1;
+  }
+  const dayList = [...days.values()];
+  const biggest = dayList.slice().sort((a, b) => b.seconds - a.seconds)[0];
+  // (the longest run of days in a row with music)
+  let streak = 0;
+  let best = { n: 0, end: 0 };
+  let last = null;
+  for (const d of dayList.sort((a, b) => a.at - b.at)) {
+    const noon = new Date(d.at).setHours(12, 0, 0, 0);
+    streak = last != null && Math.round((noon - last) / 86400000) === 1 ? streak + 1 : 1;
+    if (streak > best.n) best = { n: streak, end: noon };
+    last = noon;
+  }
+  const end = Math.min(Date.now(), tjTo(year));
+  const daysSoFar = Math.max(1, Math.round((end - from) / 86400000));
+  const newArtists = c.artists.filter((a) => a.artistFirst >= from);
+  const newSongs = c.songs.filter((s) => s.songFirst >= from);
+  const first = plays[0];
+  const hours = Array(24).fill(0);
+  const weekdays = Array(7).fill(0);
+  const months = Array(12).fill(0);
+  for (const p of plays) {
+    const d = new Date(p.at);
+    hours[d.getHours()] += p.seconds || 0;
+    weekdays[d.getDay()] += p.seconds || 0;
+    months[d.getMonth()] += p.seconds || 0;
+  }
+  const most = (list) => list.indexOf(Math.max(...list));
+  const hour = most(hours);
+  const sources = new Map();
+  let known = 0;
+  for (const p of plays) {
+    if (!p.source || !p.seconds) continue;
+    sources.set(p.source, (sources.get(p.source) || 0) + p.seconds);
+    known += p.seconds;
+  }
+  const sourceWords = [...sources.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([s, sec]) => `${TJ_SOURCES[s] || s} ${tjPercent(sec, known)}`)
+    .join(", ");
+  const weekday = (i) => new Date(2024, 0, 7 + i).toLocaleDateString(undefined, { weekday: "long" });
+  const month = (i) => new Date(2024, i, 1).toLocaleDateString(undefined, { month: "long" });
+  const rows = [
+    ["Time listened", `${tjTime(c.seconds)}, or ${(c.seconds / 86400).toFixed(1)} days`],
+    ["Plays", `${c.counted.toLocaleString()} listens (at least 60% of the song), ${plays.length.toLocaleString()} started`],
+    ["Different artists", c.artists.length.toLocaleString()],
+    ["Different albums", c.albums.length.toLocaleString()],
+    ["Different songs", c.songs.length.toLocaleString()],
+    ["Artists new to you", `${newArtists.length.toLocaleString()} of ${c.artists.length.toLocaleString()} (first heard in ${year})`],
+    ["Songs new to you", `${newSongs.length.toLocaleString()} of ${c.songs.length.toLocaleString()}`],
+    ["First song of the year", first ? `${first.title}, ${first.artist} (${tjDate(first.at, false)}, ${new Date(first.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })})` : ""],
+    ["Top artist", tjTop(c.artists)],
+    ["Top album", c.albums[0] ? `${c.albums[0].name}, ${c.albums[0].artist} (${c.albums[0].plays.toLocaleString()})` : ""],
+    ["Top song", c.songs[0] ? `${c.songs[0].name}, ${c.songs[0].artist} (${c.songs[0].plays.toLocaleString()})` : ""],
+    ["Biggest day", biggest ? `${tjDate(biggest.at, false)}: ${tjTime(biggest.seconds)}, ${biggest.plays.toLocaleString()} plays` : ""],
+    ["Days with music", `${dayList.length.toLocaleString()} of ${daysSoFar.toLocaleString()}`],
+    ["Longest run of days", best.n ? `${best.n.toLocaleString()} days in a row, ending ${tjDate(best.end, false)}` : ""],
+    ["Biggest month", `${month(most(months))}: ${tjTime(months[most(months)])}`],
+    ["Favorite weekday", `${weekday(most(weekdays))}: ${tjTime(weekdays[most(weekdays)])}`],
+    ["Favorite hour", `${new Date(2024, 0, 1, hour).toLocaleTimeString(undefined, { hour: "numeric" })}: ${tjTime(hours[hour])}`],
+    ["Where it came from", sourceWords ? `${sourceWords} (of the ${tjPercent(known, c.seconds)} of your listening that is in your library)` : "Not known: nothing played is in the library copy"],
+  ];
+  const out = [];
+  if (c.scrobbles) out.push(wrappedNote(`${c.scrobbles.toLocaleString()} of these plays are filled in from Last.fm, where Roon's history has nothing. Last.fm doesn't say how long a song played, so each counts as heard in full, with the song's length where your library knows it.`, "wrapped-note small"));
+  if (c.noTime) out.push(wrappedNote(`${c.noTime.toLocaleString()} plays have no time at all (no length known), so the time listened is a little short.`, "wrapped-note small"));
+  const minutes = Math.round(c.seconds / 60);
+  return [
+    tjHero({ kicker: `In ${year} you listened for`, count: minutes, unit: "minutes", sub: `That's ${(c.seconds / 86400).toFixed(1)} days of music. You listened to music on ${dayList.length.toLocaleString()} of ${daysSoFar.toLocaleString()} days.` }),
+    tjTiles([
+      [c.counted.toLocaleString(), "listens"],
+      [c.artists.length.toLocaleString(), "artists"],
+      [c.albums.length.toLocaleString(), "albums"],
+      [c.songs.length.toLocaleString(), "songs"],
+      [newArtists.length.toLocaleString(), "artists new to you"],
+    ]),
+    tjMore("Show everything", tjTable(["", ""], rows), ...out),
+  ];
+}
+
+// Genres and countries: Roon's own, per artist (`library_artist_facts`),
+// asked once per artist and remembered here; and how Roon's genres nest
+// (`library_genre_info`), with each genre's picture
+const TJ_FACTS_KEY = "tj-artist-facts-1";
+const TJ_GENRES_KEY = "tj-genre-tree-1";
+let tjFacts = null;
+let tjGenreTree = null;
+let tjTagsRun = Promise.resolve();
+// Whose genres count is the Genres setting's choice (Settings > General >
+// Genres): Wrapped's own tags (Last.fm, MusicBrainz) or Roon's. Wrapped's
+// are read fresh each time (`wrapped_year_tags`), since the tagging goes on.
+const tjOwnGenres = () => wrappedSettings?.genres !== "roon";
+let tjOwn = null;
+let tjOwnArt = new Map();
+// (Roon's widest genre sits on nearly every artist and says nothing)
+const TJ_NO_GENRE = new Set(["Pop/Rock"]);
+const tjGenreName = (name) => (tjOwnGenres() ? name.replace(/(^|[\s/-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()) : name);
+const tjKept = (key) => {
+  try {
+    return new Map(Object.entries(JSON.parse(localStorage.getItem(key) || "{}")));
+  } catch {
+    return new Map();
+  }
+};
+const tjKeep = (key, map) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(Object.fromEntries(map)));
+  } catch (err) {
+    console.warn("toast & jams keep", key, err);
+  }
+};
+
+// Reads what is missing for these artists (rows of `tjCount`), a few at a
+// time; `said(done, of)` hears how far it is. One run at a time.
+// `gentle` is the reading in the background from Toasted's start: every
+// artist Roon is asked about leaves about a hundred objects on the library
+// link, which only lets go of them after two quiet minutes (1,759 artists
+// in one go had Toasted at 522 MB). So a few hundred at a time, two at
+// once, with a pause the link can empty itself in. A reading someone waits
+// for (the Genres section open) hurries a gentle one along.
+const TJ_GENTLE_BATCH = 300;
+const TJ_GENTLE_PAUSE_MS = 150_000;
+let tjTagsHurry = 0;
+function tjTagsReady(artists, said, gentle = false) {
+  tjFacts ??= tjKept(TJ_FACTS_KEY);
+  tjGenreTree ??= tjKept(TJ_GENRES_KEY);
+  if (!gentle) tjTagsHurry += 1;
+  const run = tjTagsRun.then(async () => {
+    const all = artists.filter((a) => a.performerId && !tjFacts.has(String(a.performerId)));
+    let todo = all;
+    let done = 0;
+    const work = async () => {
+      for (let a; (a = todo.pop()); ) {
+        let fact = { g: [], c: "" };
+        try {
+          const card = await invoke("library_artist_by_id", { performerId: a.performerId });
+          const f = await invoke("library_artist_facts", { handle: card.handle });
+          fact = { g: f?.genres || [], c: f?.country || "" };
+        } catch (err) {
+          // (an artist Roon no longer has is remembered as empty; with the
+          // library link down, only for this visit, to be asked again)
+          if (/not connected|switched off|supported|timed out/i.test(String(err))) fact.gone = true;
+        }
+        tjFacts.set(String(a.performerId), fact);
+        done += 1;
+        if (done % 25 === 0) said?.(done, done + todo.length);
+        if (done % 200 === 0) tjKeep(TJ_FACTS_KEY, new Map([...tjFacts].filter(([, f]) => !f.gone)));
+      }
+    };
+    const keep = () => tjKeep(TJ_FACTS_KEY, new Map([...tjFacts].filter(([, f]) => !f.gone)));
+    if (gentle && all.length) {
+      console.info(`[toast & jams] reading Roon's genres and countries for ${all.length} artists in the background`);
+      for (let at = 0; at < all.length; ) {
+        // (someone is waiting: the rest in one go)
+        const size = tjTagsHurry ? all.length : TJ_GENTLE_BATCH;
+        todo = all.slice(at, at + size);
+        at += size;
+        await Promise.all(Array.from({ length: tjTagsHurry ? 6 : 2 }, work));
+        keep();
+        const until = Date.now() + TJ_GENTLE_PAUSE_MS;
+        while (at < all.length && !tjTagsHurry && Date.now() < until) await new Promise((r) => setTimeout(r, 1000));
+      }
+      console.info("[toast & jams] genres and countries read");
+    } else if (todo.length) {
+      await Promise.all(Array.from({ length: 6 }, work));
+      keep();
+    }
+    const names = new Set();
+    for (const a of artists) for (const g of tjFacts.get(String(a.performerId))?.g || []) if (!tjGenreTree.has(g)) names.add(g);
+    if (names.size) {
+      const list = [...names];
+      for (let i = 0; i < list.length; i += 40) {
+        const found = await invoke("library_genre_info", { names: list.slice(i, i + 40) }).catch(() => []);
+        for (const g of found) tjGenreTree.set(g.name, { s: g.subgenres || [], i: g.imageKey || null });
+        said?.(i + 40, list.length, "genres");
+      }
+      for (const n of list) if (!tjGenreTree.has(n)) tjGenreTree.set(n, { s: [], i: null });
+      tjKeep(TJ_GENRES_KEY, tjGenreTree);
+      tjUnderKept.clear();
+    }
+    if (tjOwnGenres()) {
+      const found = await invoke("wrapped_year_tags", { names: artists.map((a) => a.name) });
+      tjOwn = new Map(artists.map((a, i) => [a.name.toLowerCase(), found[i]]));
+      if (!tjOwnArt.size) tjOwnArt = new Map((await invoke("wrapped_genres").catch(() => [])).map((g) => [g.name, g.imageKey]));
+    }
+  });
+  tjTagsRun = run.catch((err) => console.warn("toast & jams genres", err)).finally(() => {
+    if (!gentle) tjTagsHurry -= 1;
+  });
+  return tjTagsRun;
+}
+
+// From Toasted's start, with the page switched on: this year's artists are
+// read in the background, so that the Genres section has them when it is
+// opened. A minute after the library link is up, out of the start's way.
+let tjWarmed = false;
+function tjWarm() {
+  // (the Wrapper's own page does this, not the standalone window's copy)
+  if (SOLO || tjWarmed || !libraryReady || !tjOn()) return;
+  tjWarmed = true;
+  setTimeout(async () => {
+    try {
+      wrappedSettings ??= await invoke("wrapped_settings_get").catch(() => null);
+      if (!libraryReady || !wrappedSettings || !tjOn()) return (tjWarmed = false);
+      // (the year that is out: the last one over; for a history younger than that, the running one)
+      const now = tjYearOf(Date.now());
+      let data = await tjLoad(now - 1);
+      if (!data.plays.length) data = await tjLoad(now);
+      if (data.plays.length) await tjTagsReady(tjCount(data.plays).artists, null, true);
+    } catch (err) {
+      console.warn("toast & jams warm", err);
+    }
+  }, 60_000);
+}
+
+// What is known about an artist row: its genres, without the broad ones
+// that only repeat a narrower genre of the same artist (Pop/Rock and Heavy
+// Metal beside Death Metal), and its country. Null before `tjTagsReady`.
+// (everything under a genre, however deep: Roon's own list of a genre's
+// sub-genres stops at a hundred and misses the deeper ones)
+const tjUnderKept = new Map();
+function tjUnder(name, above = new Set()) {
+  if (tjUnderKept.has(name)) return tjUnderKept.get(name);
+  const all = new Set();
+  above.add(name);
+  for (const sub of tjGenreTree.get(name)?.s || []) {
+    if (above.has(sub)) continue;
+    all.add(sub);
+    for (const deeper of tjUnder(sub, above)) all.add(deeper);
+  }
+  above.delete(name);
+  if (!above.size) tjUnderKept.set(name, all);
+  return all;
+}
+
+function tjTagsOf(row) {
+  const f = tjFacts?.get(String(row.performerId));
+  if (!f || !tjGenreTree) return null;
+  const genres = tjOwnGenres() ? tjOwn?.get(row.name.toLowerCase()) || [] : f.g.filter((g) => !TJ_NO_GENRE.has(g) && !f.g.some((h) => h !== g && tjUnder(g).has(h)));
+  return { genres, country: f.c || "" };
+}
+
+// The year's plays by genre and by country: rows of { name, plays,
+// seconds, artists (rows, most played first), part (the plays) }
+function tjTagged(c) {
+  const tags = new Map();
+  for (const a of c.artists) tags.set(a.name.toLowerCase(), tjTagsOf(a));
+  const group = (namesOf) => {
+    const rows = new Map();
+    let known = 0;
+    const seen = new Map();
+    for (const p of c.plays) {
+      const t = tags.get(p.artist.toLowerCase());
+      const names = t ? namesOf(t) : [];
+      if (!names.length) continue;
+      if (p.counts) known += 1;
+      for (const name of names) {
+        let row = rows.get(name);
+        if (!row) rows.set(name, (row = { name, plays: 0, seconds: 0, part: [], artists: new Map() }));
+        if (p.counts) row.plays += 1;
+        row.seconds += p.seconds || 0;
+        row.part.push(p);
+        if (p.counts) row.artists.set(p.artist, (row.artists.get(p.artist) || 0) + 1);
+      }
+    }
+    const list = [...rows.values()].filter((r) => r.plays > 0).sort((a, b) => b.plays - a.plays || b.seconds - a.seconds);
+    for (const r of list) r.artists = [...r.artists.entries()].sort((a, b) => b[1] - a[1]).map(([name, plays]) => ({ name, plays }));
+    return { list, known };
+  };
+  return { genres: group((t) => t.genres), countries: group((t) => (t.country ? [t.country] : [])) };
+}
+
+function tjGenres(c) {
+  const { genres, countries } = tjTagged(c);
+  const own = tjOwnGenres();
+  const artOf = (g, size, wide) => tjArt({ imageKey: own ? tjOwnArt.get(g.name) : tjGenreTree.get(g.name)?.i, name: g.name }, size, wide);
+  const named = tjGenreName;
+  const openOf = (g) => () => openWrappedPage({ page: "genre", name: g.name });
+  const lead = (r) => (r.artists[0] ? r.artists[0].name : "");
+  const first = genres.list[0];
+  const one = !first
+    ? [wrappedNote(own ? "None of the artists you played is tagged yet. Wrapped tags your library's artists in the background (Settings > Your music), or pick Roon's genres in Settings > General > Genres." : "Roon has no genres for the artists you played.")]
+    : [
+        tjHero({
+          kicker: "Your top genre",
+          art: artOf(first, 640, true),
+          title: named(first.name),
+          open: openOf(first),
+          sub: `${tjPercent(first.plays, genres.known)} of your listening was ${named(first.name)}, from ${first.artists.length.toLocaleString()} artists${lead(first) ? `, with ${lead(first)} leading the charge` : ""}. You explored ${genres.list.length.toLocaleString()} genres this year.`,
+        }),
+        tjRanks(genres.list.slice(1, 5).map((g, i) => ({ place: i + 2, art: artOf(g, 44), title: named(g.name), sub: `${g.artists.length.toLocaleString()} artists${lead(g) ? `, mostly ${lead(g)}` : ""}`, value: `${g.plays.toLocaleString()} plays`, open: openOf(g) }))),
+        tjMore(
+          `Show all ${genres.list.length}`,
+          tjTable(
+            ["#", "Genre", { text: "Plays", num: true }, { text: "Share", num: true }, { text: "Time", num: true }, { text: "Artists", num: true }, "Top artist"],
+            genres.list.map((g, i) => [tjNum(i + 1), named(g.name), tjNum(g.plays), tjNum(tjPercent(g.plays, genres.known)), tjNum(tjTime(g.seconds)), tjNum(g.artists.length), lead(g) ? `${lead(g)} (${g.artists[0].plays})` : ""]),
+          ),
+          wrappedNote(
+            `${own ? "Genres are Wrapped's own, from the tags it keeps for your artists (Last.fm and MusicBrainz)" : "Genres are Roon's"}, by artist, as chosen in Settings > General > Genres. An artist in several genres counts for each of them, so the shares add up to more than 100%. A broad genre is left out where the artist also has a narrower one${own ? "" : ", and Pop/Rock is left out altogether"}. ${tjPercent(genres.known, c.counted)} of your listens are by an artist with a genre.`,
+            "wrapped-note small",
+          ),
+        ),
+        tjCardLink("genres"),
+      ];
+  const home = countries.list[0];
+  // ("the United States", "the Netherlands")
+  const the = (name) => (/^(United|Netherlands|Czech Republic|Philippines|Faroe)/.test(name) ? `the ${name}` : name);
+  const { one: slice, show } = tjOne();
+  const top = countries.list.slice(0, 10);
+  const two = !home
+    ? [wrappedNote("Roon doesn't say where the artists you played are from.")]
+    : [
+        tjHero({
+          kicker: "Your sound country",
+          big: home.name,
+          sub: `${tjPercent(home.plays, countries.known)} of your listening came out of ${the(home.name)}, from ${home.artists.length.toLocaleString()} artists${lead(home) ? `. ${lead(home)} did most of the work` : ""}. Your music came from ${countries.list.length.toLocaleString()} countries in all.`,
+        }),
+        tjRanks(top.slice(1).map((r, i) => ({ place: i + 2, title: r.name, sub: `${r.artists.length.toLocaleString()} artists${lead(r) ? `, mostly ${lead(r)}` : ""}`, value: `${r.plays.toLocaleString()} plays`, open: () => show(tjSlice(r.name, r.part, c)) }))),
+        slice,
+        tjMore(
+          `Show all ${countries.list.length}`,
+          tjTable(
+            ["#", "Country", { text: "Plays", num: true }, { text: "Share", num: true }, { text: "Time", num: true }, { text: "Artists", num: true }, "Top artist"],
+            countries.list.map((r, i) => [tjNum(i + 1), r.name, tjNum(r.plays), tjNum(tjPercent(r.plays, countries.known)), tjNum(tjTime(r.seconds)), tjNum(r.artists.length), lead(r) ? `${lead(r)} (${r.artists[0].plays})` : ""]),
+          ),
+        ),
+      ];
+  return [one, two];
+}
+
+// The year with the top artist or the top song: when it peaked, on how many
+// days it was played, the longest run of days in a row, month by month
+// How the user stands against the artist's average Last.fm listener, over
+// everything ever played ("35x"): Last.fm has an artist's listeners and plays
+// for all time only, so it is all time on both sides. Shows once the numbers
+// are in; stays away under 2x, without Last.fm, or when it doesn't answer.
+// (the answers are kept a day)
+const TJ_STANDING_KEY = "tj-standing-1";
+// The numbers for one artist, with `times` and its words ("35x"); null when
+// there is nothing to show
+// (a table asks for a hundred of them: three at a time, one artist once)
+const tjStandingAsked = new Map();
+let tjStandingBusy = 0;
+const tjStandingLine = [];
+function tjStandingAsk(name) {
+  const key = name.toLowerCase();
+  if (tjStandingAsked.has(key)) return tjStandingAsked.get(key);
+  const asked = new Promise((done, fail) => {
+    const run = () => {
+      tjStandingBusy += 1;
+      invoke("wrapped_artist_standing", { name })
+        .then(done, fail)
+        .finally(() => {
+          tjStandingBusy -= 1;
+          tjStandingAsked.delete(key);
+          const next = tjStandingLine.shift();
+          if (next) next();
+        });
+    };
+    if (tjStandingBusy < 3) run();
+    else tjStandingLine.push(run);
+  });
+  tjStandingAsked.set(key, asked);
+  return asked;
+}
+async function tjStandingOf(name) {
+  let kept = {};
+  try {
+    kept = JSON.parse(localStorage.getItem(TJ_STANDING_KEY) || "{}");
+  } catch {}
+  const key = name.toLowerCase();
+  let st = kept[key] && Date.now() - kept[key].at < 864e5 ? kept[key] : null;
+  if (!st) {
+    try {
+      st = { ...(await tjStandingAsk(name)), at: Date.now() };
+    } catch (err) {
+      console.warn("artist standing", err);
+      return null;
+    }
+    // (read again: other artists may have come in meanwhile)
+    try {
+      kept = JSON.parse(localStorage.getItem(TJ_STANDING_KEY) || "{}");
+    } catch {}
+    kept[key] = st;
+    try {
+      localStorage.setItem(TJ_STANDING_KEY, JSON.stringify(kept));
+    } catch {}
+  }
+  if (!st.listeners || !st.plays || !st.mine) return null;
+  const times = st.mine / (st.plays / st.listeners);
+  if (times < 2) return null;
+  return {
+    ...st,
+    times,
+    words: `${times >= 10 ? Math.round(times).toLocaleString() : times.toLocaleString(undefined, { maximumFractionDigits: 1 })}x`,
+    tip: `Your ${st.mine.toLocaleString()} plays of ${name} over all time, against the average of their ${st.listeners.toLocaleString()} listeners on Last.fm`,
+  };
+}
+function tjStanding(name) {
+  const box = document.createElement("div");
+  box.className = "tj-standing";
+  box.hidden = true;
+  tjStandingOf(name).then((st) => {
+    if (!st) return;
+    const big = document.createElement("strong");
+    big.textContent = st.words;
+    const words = document.createElement("span");
+    words.textContent = `Count every listen you've ever logged, all ${st.mine.toLocaleString()} of them, and that's how far ahead of the average ${name} listener you are.`;
+    box.title = st.tip;
+    box.replaceChildren(big, words);
+    box.hidden = false;
+  });
+  return box;
+}
+
+function tjStory(c, what, first, year) {
+  const lower = (s) => (s || "").toLowerCase();
+  const song = what === "songs";
+  const mine = c.plays.filter((p) => lower(p.artist) === lower(song ? first.artist : first.name) && (!song || lower(p.title) === lower(first.name)));
+  const heard = mine.filter((p) => p.counts);
+  if (!heard.length) return [wrappedNote("Nothing played far enough to count.")];
+  // (days as whole numbers, by the user's own clock, so that a run of days is a run of numbers)
+  const dayOf = (ms) => {
+    const d = new Date(ms);
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5;
+  };
+  const days = new Map();
+  for (const p of heard) {
+    const d = days.get(dayOf(p.at)) || { at: p.at, plays: 0 };
+    d.plays += 1;
+    days.set(dayOf(p.at), d);
+  }
+  let run = 0;
+  let longest = 0;
+  let before = null;
+  for (const d of [...days.keys()].sort((a, b) => a - b)) {
+    run = before != null && d === before + 1 ? run + 1 : 1;
+    longest = Math.max(longest, run);
+    before = d;
+  }
+  const bestDay = [...days.values()].sort((a, b) => b.plays - a.plays)[0];
+  const months = TJ_MONTHS.map((m) => {
+    const part = mine.filter((p) => new Date(p.at).getMonth() === m);
+    return { m, part, plays: part.filter((p) => p.counts).length, name: new Date(year, m, 1).toLocaleDateString(undefined, { month: "long" }), short: new Date(year, m, 1).toLocaleDateString(undefined, { month: "short" }) };
+  });
+  const peak = months.slice().sort((a, b) => b.plays - a.plays)[0];
+  const from = tjFrom(year);
+  const long = (ms) => new Date(ms).toLocaleDateString(undefined, { month: "long", day: "numeric" });
+  const seconds = mine.reduce((n, p) => n + (p.seconds || 0), 0);
+  const { one, show } = tjOne();
+  const bars = (pick) => tjBars(months.map((mo) => ({ label: mo.short, value: mo.plays, top: mo === peak, tip: `${mo.name}: ${mo.plays.toLocaleString()} plays`, pick: pick && mo.plays ? (on) => show(on ? tjSlice(`${first.name} in ${mo.name}`, mo.part, c) : null) : null })));
+  if (song) {
+    const fresh = first.songFirst >= from;
+    return [
+      tjHero({
+        kicker: "Your year with your top song",
+        art: tjArt({ imageKey: first.imageKey, name: first.name }, 150),
+        title: `${first.name}, ${first.artist}`,
+        open: first.albumId ? () => openFromHistory("album", { albumId: first.albumId }) : null,
+        sub: fresh
+          ? `You found ${first.name} on ${long(heard[0].at)} and haven't let go since. ${heard.length.toLocaleString()} plays overall.`
+          : `You've known ${first.name} since ${tjDate(first.songFirst)}. This year you really vibed with it in ${peak.name}. ${heard.length.toLocaleString()} plays overall.`,
+      }),
+      tjTiles([
+        [peak.name, `its biggest month: ${peak.plays.toLocaleString()} plays`],
+        [long(bestDay.at), `its biggest day: ${bestDay.plays.toLocaleString()} plays`],
+        [days.size.toLocaleString(), "days you played it"],
+        [longest.toLocaleString(), longest === 1 ? "day in a row at most" : "days in a row"],
+        [tjHours(seconds), "listened"],
+      ]),
+      bars(false),
+    ];
+  }
+  const fresh = first.artistFirst >= from;
+  const theirs = tjCount(mine).songs.slice(0, 5);
+  return [
+    tjHero({
+      kicker: `Your year with ${first.name}`,
+      big: peak.name,
+      sub: `${peak.name} was your month together: ${peak.plays.toLocaleString()} of your ${heard.length.toLocaleString()} plays. ${fresh ? `And to think you only found them on ${long(heard[0].at)}.` : `You've known them since ${tjDate(first.artistFirst)}.`}`,
+    }),
+    tjStanding(first.name),
+    tjTiles([
+      [days.size.toLocaleString(), "days you played them"],
+      [longest.toLocaleString(), longest === 1 ? "day in a row at most" : "days in a row"],
+      [long(bestDay.at), `your biggest day with them: ${bestDay.plays.toLocaleString()} plays`],
+      [first.songs.size.toLocaleString(), "songs of theirs"],
+    ]),
+    bars(true),
+    one,
+    tjRanks(theirs.map((r, i) => ({ place: i + 1, art: tjArt({ imageKey: r.imageKey, name: r.name }, 44), title: r.name, sub: tjHours(r.seconds), value: `${r.plays.toLocaleString()} plays`, open: r.albumId ? () => openFromHistory("album", { albumId: r.albumId }) : null }))),
+  ];
+}
+
+function tjTopList(c, what, year) {
+  const from = tjFrom(year);
+  const firstWords = (at) => (at >= from ? `New: ${tjDate(at, false)}` : tjDate(at));
+  const rows = c[what].slice(0, 100);
+  if (!rows.length) return [wrappedNote("Nothing played far enough to count.")];
+  // The first place big, the four after it under it, the whole hundred behind a button
+  const first = rows[0];
+  const openOf = (r) => (what === "artists" ? () => openFromHistory("artist", { name: r.name, performerId: r.performerId }) : r.albumId ? () => openFromHistory("album", { albumId: r.albumId }) : null);
+  const artOf = (r, size) => tjArt(what === "artists" ? { artist: r.name } : { imageKey: r.imageKey, name: r.name }, size);
+  const plays = (r) => `${r.plays.toLocaleString()} plays`;
+  const top = [
+    tjHero({
+      kicker: what === "artists" ? "Your top artist" : what === "albums" ? "Your top album" : "Your top song",
+      art: what === "artists" ? tjArt({ artist: first.name }, 640, true) : artOf(first, 190),
+      title: first.name,
+      open: openOf(first),
+      sub:
+        what === "artists"
+          ? `Nobody came close: ${plays(first)}, ${tjHours(first.seconds)} across ${first.songs.size.toLocaleString()} songs.`
+          : what === "albums"
+            ? `By ${first.artist}. You kept coming back to this one: ${plays(first)}, ${tjHours(first.seconds)}.`
+            : `By ${first.artist}. You played it ${first.plays.toLocaleString()} times, ${tjHours(first.seconds)} in all.`,
+    }),
+    tjRanks(rows.slice(1, 5).map((r, i) => ({ place: i + 2, art: artOf(r, 44), title: r.name, sub: what === "artists" ? tjHours(r.seconds) : r.artist, later: what === "artists" ? tjStandingOf(r.name).then((st) => st && { text: `${st.words} the average listener`, tip: st.tip }) : null, value: plays(r), open: openOf(r) }))),
+  ];
+  // (artists and songs have a second part: the year with the first of them)
+  const all = (table) => {
+    const list = [...top, tjMore(`Show all ${rows.length}`, table), tjCardLink(what)];
+    return what === "albums" ? list : [list, tjStory(c, what, first, year)];
+  };
+  if (what === "artists")
+    return all(
+      tjTable(
+        ["#", "Artist", { text: "Plays", num: true }, { text: "Time", num: true }, { text: "Songs", num: true }, "First heard", ...(lastfmOn() ? [{ text: "Vs. average", num: true, tip: "Your plays of the artist over all time, against their average listener on Last.fm" }] : [])],
+        rows.map((r, i) => [tjNum(i + 1), tjArtistCell({ name: r.name, performerId: r.performerId }), tjNum(r.plays), tjNum(tjTime(r.seconds)), tjNum(r.songs.size), firstWords(r.artistFirst), ...(lastfmOn() ? [{ text: "", num: true, later: () => tjStandingOf(r.name).then((st) => st && { text: st.words, tip: st.tip }) }] : [])]),
+      ),
+    );
+  if (what === "albums")
+    return all(
+      tjTable(
+        ["#", "Album", "Artist", { text: "Plays", num: true }, { text: "Time", num: true }, { text: "Songs", num: true }],
+        rows.map((r, i) => [tjNum(i + 1), tjAlbumCell(r), tjArtistCell({ artist: r.artist }), tjNum(r.plays), tjNum(tjTime(r.seconds)), tjNum(r.songs.size)]),
+      ),
+    );
+  return all(
+    tjTable(
+      ["#", "Song", "Artist", { text: "Plays", num: true }, { text: "Time", num: true }, "First heard"],
+      rows.map((r, i) => [tjNum(i + 1), tjAlbumCell(r), tjArtistCell({ artist: r.artist }), tjNum(r.plays), tjNum(tjTime(r.seconds)), firstWords(r.songFirst)]),
+    ),
+  );
+}
+
+// A row of standing bars: `items` of { label, value, tip, top (the one to
+// light up), pick (called when the bar is clicked: the bar gets an outline,
+// a second click takes it away again and calls pick(false)) }
+function tjBars(items) {
+  const box = document.createElement("div");
+  box.className = "tj-bars";
+  const most = Math.max(1, ...items.map((i) => i.value || 0));
+  items.forEach((item, n) => {
+    const col = document.createElement("div");
+    col.className = `tj-bar${item.top ? " top" : ""}`;
+    if (item.tip) col.title = item.tip;
+    if (item.pick) {
+      col.classList.add("can-pick");
+      col.tabIndex = 0;
+      col.setAttribute("role", "button");
+      const press = () => {
+        const on = !col.classList.contains("picked");
+        for (const other of box.children) other.classList.remove("picked");
+        col.classList.toggle("picked", on);
+        item.pick(on);
+      };
+      col.addEventListener("click", press);
+      col.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        press();
+      });
+    }
+    const fill = document.createElement("span");
+    fill.className = "tj-bar-fill";
+    fill.style.height = `${Math.max(item.value ? 2 : 0, ((item.value || 0) / most) * 100)}%`;
+    fill.style.animationDelay = `${0.25 + n * 0.02}s`;
+    const track = document.createElement("div");
+    track.className = "tj-bar-track";
+    track.append(fill);
+    const label = document.createElement("span");
+    label.className = "tj-bar-label";
+    label.textContent = item.label ?? "";
+    col.append(track, label);
+    box.append(col);
+  });
+  return box;
+}
+
+// The place under a row of bars where the clicked bar's own numbers show:
+// `show(nodes)` fills it, `show(null)` hides it again
+// What a click has just opened is scrolled into view, smoothly: all of it
+// when it fits, else from its top
+function tjReveal(el, block = "nearest") {
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  requestAnimationFrame(() => el.scrollIntoView({ block, behavior: calm ? "auto" : "smooth" }));
+}
+
+function tjOne() {
+  const one = document.createElement("div");
+  one.className = "tj-one";
+  one.hidden = true;
+  const show = (nodes) => {
+    one.hidden = !nodes;
+    if (!nodes) return;
+    one.replaceChildren(...nodes);
+    tjReveal(one);
+  };
+  // (for a row that is clicked: `of` says which one, a second click on the same one hides it again)
+  let shown = null;
+  const flip = (of, make) => {
+    shown = shown === of ? null : of;
+    show(shown == null ? null : make());
+  };
+  return { one, show, flip };
+}
+
+// One bar's plays (a month, a weekday, an hour, a decade) as a heading, four
+// tiles and its top artist, album and song. `c` is the whole year, for the share.
+function tjSlice(title, plays, c) {
+  const pc = tjCount(plays);
+  const head = document.createElement("h3");
+  head.textContent = title;
+  const rows = [];
+  const a = pc.artists[0];
+  if (a) rows.push({ place: "", art: tjArt({ artist: a.name }, 44), title: a.name, sub: "Top artist", value: `${a.plays.toLocaleString()} plays`, open: () => openFromHistory("artist", { name: a.name, performerId: a.performerId }) });
+  const al = pc.albums[0];
+  if (al) rows.push({ place: "", art: tjArt({ imageKey: al.imageKey, name: al.name }, 44), title: `${al.name}, ${al.artist}`, sub: "Top album", value: `${al.plays.toLocaleString()} plays`, open: al.albumId ? () => openFromHistory("album", { albumId: al.albumId }) : null });
+  const so = pc.songs[0];
+  if (so) rows.push({ place: "", art: tjArt({ imageKey: so.imageKey, name: so.name }, 44), title: `${so.name}, ${so.artist}`, sub: "Top song", value: `${so.plays.toLocaleString()} plays`, open: so.albumId ? () => openFromHistory("album", { albumId: so.albumId }) : null });
+  return [
+    head,
+    tjTiles([
+      [tjHours(pc.seconds), "listened"],
+      [pc.counted.toLocaleString(), "listens"],
+      [pc.artists.length.toLocaleString(), "artists"],
+      [tjPercent(pc.seconds, c.seconds), "of your year"],
+    ]),
+    tjRanks(rows),
+  ];
+}
+
+function tjMonths(c, year) {
+  const rows = [];
+  const months = [];
+  for (const m of TJ_MONTHS) {
+    const part = c.plays.filter((p) => new Date(p.at).getMonth() === m);
+    const name = new Date(year, m, 1).toLocaleDateString(undefined, { month: "long" });
+    const short = new Date(year, m, 1).toLocaleDateString(undefined, { month: "short" });
+    if (!part.length) {
+      months.push({ m, name, short, seconds: 0, part });
+      continue;
+    }
+    const pc = tjCount(part);
+    months.push({ m, name, short, seconds: pc.seconds, pc, part });
+    rows.push([
+      name,
+      tjNum(tjTime(pc.seconds)),
+      tjNum(pc.counted),
+      tjNum(pc.artists.length),
+      tjTop(pc.artists),
+      pc.albums[0] ? `${pc.albums[0].name}, ${pc.albums[0].artist} (${pc.albums[0].plays})` : "",
+      pc.songs[0] ? `${pc.songs[0].name}, ${pc.songs[0].artist} (${pc.songs[0].plays})` : "",
+    ]);
+  }
+  // (among the months with plays: with no play's length known, all are at 0 seconds, and the most listens decide)
+  const played = months.filter((mo) => mo.pc);
+  const best = (played.length ? played : months).slice().sort((a, b) => b.seconds - a.seconds || (b.pc?.counted || 0) - (a.pc?.counted || 0))[0];
+  const { one, show } = tjOne();
+  return [
+    tjHero({ kicker: "Your biggest month", big: best.name, sub: `You couldn't stop in ${best.name}: ${tjHours(best.seconds)}, ${(best.pc?.counted || 0).toLocaleString()} listens${best.pc?.artists[0] ? `, and a lot of ${best.pc.artists[0].name}` : ""}.` }),
+    tjBars(months.map((mo) => ({ label: mo.short, value: mo.seconds, top: mo === best, tip: mo.pc ? `${mo.name}: ${tjHours(mo.seconds)}, ${mo.pc.counted.toLocaleString()} listens${mo.pc.artists[0] ? `, most of all ${mo.pc.artists[0].name}` : ""}` : `${mo.name}: nothing played`, pick: mo.pc ? (on) => show(on ? tjSlice(mo.name, mo.part, c) : null) : null }))),
+    one,
+    tjMore("Show everything", tjTable(["Month", { text: "Time", num: true }, { text: "Plays", num: true }, { text: "Artists", num: true }, "Top artist", "Top album", "Top song"], rows)),
+  ];
+}
+
+function tjDays(c, year) {
+  const from = tjFrom(year);
+  const days = new Map();
+  for (const p of c.plays) {
+    const key = tjDayKey(p.at);
+    let d = days.get(key);
+    if (!d) days.set(key, (d = { at: p.at, plays: [], seconds: 0, fresh: new Set() }));
+    d.plays.push(p);
+    d.seconds += p.seconds || 0;
+    // (an artist counts as found on the day of their very first play)
+    if (p.artistFirst >= from && tjDayKey(p.artistFirst) === key && !TJ_NO_ARTIST.has(p.artist.toLowerCase().trim())) d.fresh.add(p.artist.toLowerCase());
+  }
+  const list = [...days.values()];
+  const dayName = (d) => new Date(d.at).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  const dayLong = (d) => new Date(d.at).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  const counts = new Map();
+  const countOf = (d) => counts.get(d) ?? counts.set(d, tjCount(d.plays)).get(d);
+  const dayRow = (d) => [dayName(d), tjNum(tjTime(d.seconds)), tjNum(countOf(d).counted), tjNum(d.fresh.size), tjTop(countOf(d).artists)];
+  const heads = ["Day", { text: "Time", num: true }, { text: "Plays", num: true }, { text: "New artists", num: true }, "Top artist"];
+  const byTime = list.slice().sort((a, b) => b.seconds - a.seconds).slice(0, 15);
+  const byNew = list.filter((d) => d.fresh.size).sort((a, b) => b.fresh.size - a.fresh.size || b.seconds - a.seconds).slice(0, 10);
+  const hours = Array.from({ length: 24 }, () => ({ seconds: 0, plays: 0 }));
+  const weekdays = Array.from({ length: 7 }, () => ({ seconds: 0, plays: 0 }));
+  for (const p of c.plays) {
+    const d = new Date(p.at);
+    for (const slot of [hours[d.getHours()], weekdays[d.getDay()]]) {
+      slot.seconds += p.seconds || 0;
+      if (p.counts) slot.plays += 1;
+    }
+  }
+  const share = (slot) => tjNum(tjPercent(slot.seconds, c.seconds));
+  // (the week starts on Monday)
+  const week = [1, 2, 3, 4, 5, 6, 0];
+  const weekdayName = (i, width = "long") => new Date(2024, 0, 7 + i).toLocaleDateString(undefined, { weekday: width });
+  const hourName = (i) => new Date(2024, 0, 1, i).toLocaleTimeString(undefined, { hour: "numeric" });
+  const bestOf = (slots) => slots.indexOf(slots.slice().sort((a, b) => b.seconds - a.seconds)[0]);
+  const bestDay = bestOf(weekdays);
+  const bestHour = bestOf(hours);
+  const mostly = (d) => (countOf(d).artists[0] ? `Mostly ${countOf(d).artists[0].name}` : "");
+  const first = byTime[0];
+  const ofDay = tjOne();
+  const ofHour = tjOne();
+  const ofBig = tjOne();
+  const ofNew = tjOne();
+  // (a day's card, clicked: that day's own numbers under the cards)
+  const openDay = (box, d) => () => box.flip(d, () => tjSlice(dayLong(d), d.plays, c));
+  // (a section in several parts: one thing per part)
+  return [
+    [
+      tjHero({ kicker: "Your biggest day", big: dayLong(first), openBig: openDay(ofBig, first), sub: `${tjHours(first.seconds)} of music in a single day, ${countOf(first).counted.toLocaleString()} listens.${countOf(first).artists[0] ? ` It was ${/^[aeiou]/i.test(countOf(first).artists[0].name) ? "an" : "a"} ${countOf(first).artists[0].name} kind of day.` : ""}` }),
+      tjRanks(byTime.slice(1, 5).map((d, i) => ({ place: i + 2, title: dayLong(d), sub: mostly(d), value: tjHours(d.seconds), open: openDay(ofBig, d) }))),
+      ofBig.one,
+      tjMore(`Show the top ${byTime.length}`, tjTable(heads, byTime.map(dayRow))),
+    ],
+    byNew.length
+      ? [
+          tjHero({ kicker: "The day you found the most new artists", big: dayLong(byNew[0]), openBig: openDay(ofNew, byNew[0]), sub: `You went exploring: ${byNew[0].fresh.size.toLocaleString()} artists you had never played before, in ${tjHours(byNew[0].seconds)} of music.` }),
+          tjRanks(byNew.slice(1, 5).map((d, i) => ({ place: i + 2, title: dayLong(d), sub: mostly(d), value: `${d.fresh.size.toLocaleString()} new`, open: openDay(ofNew, d) }))),
+          ofNew.one,
+          tjMore(`Show the top ${byNew.length}`, tjTable(heads, byNew.map(dayRow))),
+        ]
+      : [wrappedNote("No artist was new this year.")],
+    [
+      tjHero({ kicker: "Your day of the week", big: weekdayName(bestDay), sub: `No day gets more of your music: ${tjPercent(weekdays[bestDay].seconds, c.seconds)} of your listening, ${tjHours(weekdays[bestDay].seconds)} over the year.` }),
+      tjBars(week.map((i) => ({ label: weekdayName(i, "short"), value: weekdays[i].seconds, top: i === bestDay, tip: `${weekdayName(i)}: ${tjHours(weekdays[i].seconds)}, ${weekdays[i].plays.toLocaleString()} listens`, pick: weekdays[i].seconds ? (on) => ofDay.show(on ? tjSlice(weekdayName(i), c.plays.filter((p) => new Date(p.at).getDay() === i), c) : null) : null }))),
+      ofDay.one,
+      tjMore("Show everything", tjTable(["Weekday", { text: "Time", num: true }, { text: "Plays", num: true }, { text: "Share", num: true }], week.map((i) => [weekdayName(i), tjNum(tjTime(weekdays[i].seconds)), tjNum(weekdays[i].plays), share(weekdays[i])]))),
+    ],
+    [
+      tjHero({ kicker: "Your hour of the day", big: hourName(bestHour), sub: `When ${hourName(bestHour)} comes around, the music is on: ${tjPercent(hours[bestHour].seconds, c.seconds)} of your listening, ${tjHours(hours[bestHour].seconds)} over the year.` }),
+      tjBars(hours.map((h, i) => ({ label: i % 3 === 0 ? hourName(i) : "", value: h.seconds, top: i === bestHour, tip: `${hourName(i)}: ${tjHours(h.seconds)}, ${h.plays.toLocaleString()} listens`, pick: h.seconds ? (on) => ofHour.show(on ? tjSlice(hourName(i), c.plays.filter((p) => new Date(p.at).getHours() === i), c) : null) : null }))),
+      ofHour.one,
+      tjMore("Show everything", tjTable(["Hour", { text: "Time", num: true }, { text: "Plays", num: true }, { text: "Share", num: true }], hours.map((h, i) => [hourName(i), tjNum(tjTime(h.seconds)), tjNum(h.plays), share(h)]))),
+    ],
+  ];
+}
+
+// Release years: the decades, the middle year, and a rough "listening age"
+// (Spotify's rule of thumb: you were about 16 to 21 when the five years of
+// music you play most came out; here without the comparison against other
+// listeners that Spotify adds)
+function tjEras(c, year) {
+  // (a release year after the year looked at is a joke of the album's own, like the 2077 of Cyberpunk's
+  // SAMURAI: left out)
+  const dated = c.plays.filter((p) => p.counts && p.year && p.year <= year);
+  if (!dated.length) return [wrappedNote("No release years known: none of the albums played is in the library copy.")];
+  const decades = new Map();
+  const years = new Map();
+  for (const p of dated) {
+    const dec = Math.floor(p.year / 10) * 10;
+    decades.set(dec, (decades.get(dec) || 0) + 1);
+    years.set(p.year, (years.get(p.year) || 0) + 1);
+  }
+  const sorted = dated.map((p) => p.year).sort((a, b) => a - b);
+  const middle = sorted[Math.floor(sorted.length / 2)];
+  let span = { start: 0, plays: -1 };
+  for (const y of years.keys()) {
+    let n = 0;
+    for (let i = 0; i < 5; i++) n += years.get(y + i) || 0;
+    if (n > span.plays) span = { start: y, plays: n };
+  }
+  const age = year - (span.start + 2) + 18;
+  const byYear = [...years.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15);
+  const byDecade = [...decades.entries()].sort((a, b) => a[0] - b[0]);
+  const topDecade = byDecade.slice().sort((a, b) => b[1] - a[1])[0];
+  const total = c.counted;
+  const ofDecade = tjOne();
+  const ofYear = tjOne();
+  return [
+    [
+      tjHero({ kicker: "Your listening age", count: age, sub: `As if you had just become an adult when your favorite music was coming out: most of what you play is from ${span.start} to ${span.start + 4}.` }),
+      tjTiles([
+        [String(middle), "middle release year"],
+        [tjPercent(span.plays, dated.length), `of plays are from ${span.start} to ${span.start + 4}`],
+        [String(sorted[0]), "the oldest music you played"],
+      ]),
+      tjMore(
+        "Show everything",
+        tjTable(
+          ["", ""],
+          [
+            ["Middle release year", `${middle} (half of your plays are older, half newer)`],
+            ["Your five years", `${span.start} to ${span.start + 4}: ${span.plays.toLocaleString()} plays, ${tjPercent(span.plays, dated.length)} of the dated ones`],
+            ["Listening age, roughly", `${age} (as if you were 18 in ${span.start + 2})`],
+            ["Plays with a release year", `${dated.length.toLocaleString()} of ${total.toLocaleString()} (${tjPercent(dated.length, total)}): only albums in your library have one`],
+          ],
+        ),
+      ),
+    ],
+    [
+      tjHero({ kicker: "Your decade", big: `${topDecade[0]}s`, sub: `${tjPercent(topDecade[1], dated.length)} of what you played came out in the ${topDecade[0]}s, clearly your favorite era.` }),
+      tjBars(byDecade.map(([dec, n]) => ({ label: `${dec}s`, value: n, top: dec === topDecade[0], tip: `${dec}s: ${n.toLocaleString()} listens, ${tjPercent(n, dated.length)}`, pick: (on) => ofDecade.show(on ? tjSlice(`${dec}s`, c.plays.filter((p) => p.year && p.year <= year && Math.floor(p.year / 10) * 10 === dec), c) : null) }))),
+      ofDecade.one,
+      tjMore("Show everything", tjTable(["Decade", { text: "Plays", num: true }, { text: "Share", num: true }], byDecade.map(([dec, n]) => [`${dec}s`, tjNum(n), tjNum(tjPercent(n, dated.length))]))),
+    ],
+    [
+      tjHero({ kicker: "The release year you played most", big: String(byYear[0][0]), sub: `If your plays are anything to go by, ${byYear[0][0]} was a very good year for music: ${byYear[0][1].toLocaleString()} listens, ${tjPercent(byYear[0][1], dated.length)} of everything with a release year.` }),
+      tjRanks(byYear.slice(1, 5).map(([y, n], i) => ({ place: i + 2, title: String(y), sub: tjPercent(n, dated.length), value: `${n.toLocaleString()} listens`, open: () => ofYear.flip(y, () => tjSlice(`Music from ${y}`, c.plays.filter((p) => p.year === y), c)) }))),
+      ofYear.one,
+      tjMore(`Show the top ${byYear.length}`, tjTable(["Year", { text: "Plays", num: true }, { text: "Share", num: true }], byYear.map(([y, n]) => [String(y), tjNum(n), tjNum(tjPercent(n, dated.length))]))),
+    ],
+  ];
+}
+
+// The summary card: the year on one tall picture (1080 x 1920, the story
+// shape), drawn on a canvas so it can be saved or copied as it is. The top
+// five artists as five cards (picture, name, plays, and how they stand
+// against the average Last.fm listener while Last.fm is on), under them the
+// top five artists and songs as lists. In the page's own colors.
+const TJ_CARD_W = 1080;
+const TJ_CARD_H = 1920;
+function tjCardImg(url) {
+  return new Promise((done) => {
+    const img = new Image();
+    // (so the canvas can still be read after the picture is drawn on it)
+    img.crossOrigin = "anonymous";
+    img.onload = () => done(img);
+    img.onerror = () => done(null);
+    img.src = url;
+  });
+}
+// An artist's picture as tjArt picks it: Roon's banner first, then the avatar, then one from outside
+async function tjCardArtist(name) {
+  const a = (await tjArtists()).get(name.toLowerCase());
+  const keys = a ? [artistPictures(a)].flat().filter(Boolean) : [];
+  for (const key of keys) {
+    const img = await tjCardImg(`${convertFileSrc(key, "roonimg")}?width=1024&height=1024&src=broker&shape=16by7&v=1`);
+    if (img) return img;
+  }
+  for (const key of keys) {
+    const img = await tjCardImg(`${convertFileSrc(key, "roonimg")}?width=600&height=600`);
+    if (img) return img;
+  }
+  if (!a) {
+    const url = await outsidePicture(name);
+    if (url) return tjCardImg(url);
+  }
+  return null;
+}
+// What a card shows. `kind`: "summary" (the year: the top artists as cards,
+// artists and songs as lists) or one section's ("artists", "albums", "songs",
+// "genres": its top five as cards and as a list). An item: { name, pic (a
+// promise of a picture, or nothing), round, stats (two of [label, value];
+// a third entry lights the value) }
+async function tjCardSpec(kind, c, year) {
+  const cover = (key) => (key ? tjCardImg(`${convertFileSrc(key, "roonimg")}?width=600&height=600`) : null);
+  const hours = (seconds) => (seconds / 3600).toLocaleString(undefined, { maximumFractionDigits: seconds < 36000 ? 1 : 0 });
+  const plays = (r) => `${r.plays.toLocaleString()} plays`;
+  const artistItems = async () => {
+    const top = c.artists.slice(0, 5);
+    const fmOn = lastfmOn();
+    const stands = await Promise.all(top.map((a) => (fmOn ? tjStandingOf(a.name) : null)));
+    return top.map((r, i) => ({ name: r.name, pic: tjCardArtist(r.name), round: true, stats: [["PLAYS", r.plays.toLocaleString()], stands[i] ? ["VS. AVERAGE", stands[i].words, true] : ["HOURS", hours(r.seconds)]] }));
+  };
+  if (kind === "albums") {
+    const top = c.albums.slice(0, 5);
+    return {
+      kicker: `TOAST & JAMS ${year}`,
+      title: "My Top Albums",
+      tab: "TOP ALBUM",
+      items: top.map((r) => ({ name: r.name, pic: cover(r.imageKey), stats: [["PLAYS", r.plays.toLocaleString()], ["HOURS", hours(r.seconds)]] })),
+      lists: [{ rows: top.map((r) => ({ title: r.name, sub: r.artist, value: plays(r) })) }],
+    };
+  }
+  if (kind === "songs") {
+    const top = c.songs.slice(0, 5);
+    return {
+      kicker: `TOAST & JAMS ${year}`,
+      title: "My Top Songs",
+      tab: "TOP SONG",
+      items: top.map((r) => ({ name: r.name, pic: cover(r.imageKey), stats: [["PLAYS", r.plays.toLocaleString()], ["MINUTES", Math.round(r.seconds / 60).toLocaleString()]] })),
+      lists: [{ rows: top.map((r) => ({ title: r.name, sub: r.artist, value: plays(r) })) }],
+    };
+  }
+  if (kind === "genres") {
+    const own = tjOwnGenres();
+    const top = tjTagged(c).genres.list.slice(0, 5);
+    return {
+      kicker: `TOAST & JAMS ${year}`,
+      title: "My Top Genres",
+      tab: "TOP GENRE",
+      items: top.map((g) => ({ name: tjGenreName(g.name), pic: cover(own ? tjOwnArt.get(g.name) : tjGenreTree.get(g.name)?.i), stats: [["PLAYS", g.plays.toLocaleString()], ["ARTISTS", g.artists.length.toLocaleString()]] })),
+      lists: [{ rows: top.map((g) => ({ title: tjGenreName(g.name), sub: g.artists[0] ? `mostly ${g.artists[0].name}` : "", value: plays(g) })) }],
+    };
+  }
+  if (kind === "all") {
+    // (everything on one wide card: the first artist as a card, the four top fives as lists, the year's numbers)
+    const items = await artistItems();
+    const five = (rows, titleOf, subOf) => rows.slice(0, 5).map((r) => ({ title: titleOf(r), sub: subOf(r) }));
+    const days = new Set(c.plays.map((p) => tjDayKey(p.at))).size;
+    const seconds = c.plays.reduce((n, p) => n + (p.seconds || 0), 0);
+    return {
+      wide: true,
+      kicker: "MY YEAR IN MUSIC",
+      title: `Toast & Jams ${year}`,
+      tab: "TOP ARTIST",
+      items,
+      lists: [
+        { title: "TOP ARTISTS", rows: five(c.artists, (r) => r.name, plays) },
+        { title: "TOP ALBUMS", rows: five(c.albums, (r) => r.name, (r) => r.artist) },
+        { title: "TOP SONGS", rows: five(c.songs, (r) => r.name, (r) => r.artist) },
+        { title: "TOP GENRES", rows: five(tjTagged(c).genres.list, (g) => tjGenreName(g.name), plays) },
+      ],
+      stats: [
+        [Math.round(seconds / 3600).toLocaleString(), "HOURS LISTENED"],
+        [c.counted.toLocaleString(), "LISTENS"],
+        [c.artists.length.toLocaleString(), "ARTISTS"],
+        [days.toLocaleString(), "DAYS WITH MUSIC"],
+      ],
+    };
+  }
+  const items = await artistItems();
+  const artistRows = c.artists.slice(0, 5).map((r) => ({ title: r.name, sub: `${hours(r.seconds)} hours`, value: plays(r) }));
+  if (kind === "artists") return { kicker: `TOAST & JAMS ${year}`, title: "My Top Artists", tab: "TOP ARTIST", items, lists: [{ rows: artistRows }] };
+  return {
+    kicker: "MY YEAR IN MUSIC",
+    title: `Toast & Jams ${year}`,
+    tab: "TOP ARTIST",
+    items,
+    lists: [
+      { title: "TOP ARTISTS", rows: artistRows.map((r) => ({ title: r.title, sub: r.value })) },
+      { title: "TOP SONGS", rows: c.songs.slice(0, 5).map((r) => ({ title: r.name, sub: r.artist })) },
+    ],
+  };
+}
+// A picture's own color: its pixels' average, the colorful ones counting most
+function tjCardTint(img) {
+  if (!img) return null;
+  try {
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    ctx.canvas.width = ctx.canvas.height = 24;
+    ctx.drawImage(img, 0, 0, 24, 24);
+    const px = ctx.getImageData(0, 0, 24, 24).data;
+    const sum = [0, 0, 0];
+    let weight = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const max = Math.max(px[i], px[i + 1], px[i + 2]);
+      const min = Math.min(px[i], px[i + 1], px[i + 2]);
+      // (near black and near white say little about the picture's color)
+      const sat = (max - min) / 255;
+      const w = sat * sat * 4 + sat + 0.02 + (max < 30 || min > 235 ? -0.015 : 0);
+      for (let k = 0; k < 3; k++) sum[k] += px[i + k] * w;
+      weight += w;
+    }
+    return sum.map((x) => Math.round(x / weight));
+  } catch (err) {
+    console.warn("card tint", err);
+    return null;
+  }
+}
+const tjHsl = ([r, g, b]) => {
+  r /= 255;
+  g /= 255;
+  b /= 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  if (!d) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, s, l];
+};
+const tjRgb = ([h, s, l]) => {
+  const f = (n) => {
+    const k = (n + h / 30) % 12;
+    return Math.round(255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+  };
+  return [f(0), f(8), f(4)];
+};
+const tjHex = (c3) => `#${c3.map((x) => x.toString(16).padStart(2, "0")).join("")}`;
+const tjUnhex = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const tjClamp = (x, low, high) => Math.min(high, Math.max(low, x));
+// The cards' colors, chosen on the Your card page, three ways: "auto" (each
+// card's own, from its five pictures), "preset" (one of TJ_CARD_PRESETS, by
+// name) or "pick" (a primary and a secondary color of the user's own, as
+// "#rrggbb"). Kept for all cards; the picked colors stay when another way is
+// chosen, so going back to Pick finds them again.
+const TJ_CARD_COLORS_KEY = "tj-card-colors";
+const TJ_CARD_PRESETS = [
+  ["Toast", "#e6bd4f", "#8a4a12"],
+  ["Ember", "#ff8552", "#9a1f1f"],
+  ["Rose", "#ff8fb4", "#a3215f"],
+  ["Violet", "#b9a2ff", "#5a2fb0"],
+  ["Ocean", "#72c9ff", "#12579a"],
+  ["Aurora", "#7fe6c4", "#2a4bd0"],
+  ["Forest", "#a9e27c", "#1f6e3d"],
+  ["Steel", "#e4e6ee", "#566070"],
+];
+function tjCardChoice() {
+  try {
+    const got = JSON.parse(localStorage.getItem(TJ_CARD_COLORS_KEY) || "{}");
+    const ok = (hex) => (/^#[0-9a-f]{6}$/i.test(hex || "") ? hex : null);
+    const primary = ok(got.primary);
+    const secondary = ok(got.secondary);
+    // (colors kept before there were three ways: they were picked)
+    const mode = ["auto", "preset", "pick"].includes(got.mode) ? got.mode : primary || secondary ? "pick" : "auto";
+    return { mode, preset: TJ_CARD_PRESETS.some((p) => p[0] === got.preset) ? got.preset : TJ_CARD_PRESETS[0][0], primary, secondary, holo: got.holo !== false };
+  } catch {
+    return { mode: "auto", preset: TJ_CARD_PRESETS[0][0], primary: null, secondary: null, holo: true };
+  }
+}
+const tjCardChoose = (changes) => localStorage.setItem(TJ_CARD_COLORS_KEY, JSON.stringify({ ...tjCardChoice(), ...changes }));
+// (the two colors to draw with; nothing for one the card finds itself)
+function tjCardColors() {
+  const choice = tjCardChoice();
+  if (choice.mode === "pick") return { primary: choice.primary, secondary: choice.secondary };
+  if (choice.mode === "preset") {
+    const preset = TJ_CARD_PRESETS.find((p) => p[0] === choice.preset);
+    return { primary: preset[1], secondary: preset[2] };
+  }
+  return {};
+}
+// `kept` holds what a card shows and its pictures between two drawings (a
+// color change draws again). The canvas says which colors it used (`used`).
+async function tjCardDraw(kind, c, year, kept = {}) {
+  kept[kind] ??= (async () => {
+    const spec = await tjCardSpec(kind, c, year);
+    return { spec, pics: await Promise.all(spec.items.map((item) => item.pic)) };
+  })();
+  const { spec, pics } = await kept[kind];
+  const canvas = document.createElement("canvas");
+  // (the wide card lies on its side)
+  const W = spec.wide ? TJ_CARD_H : TJ_CARD_W;
+  const H = spec.wide ? TJ_CARD_W : TJ_CARD_H;
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  const family = getComputedStyle(document.body).fontFamily || "sans-serif";
+  const of = (c3, alpha = 1) => `rgba(${c3[0]}, ${c3[1]}, ${c3[2]}, ${alpha})`;
+  const mix = (a, b, t) => a.map((x, i) => Math.round(x + (b[i] - x) * t));
+  const font = (size, weight = 700) => `${weight} ${Math.round(size)}px ${family}`;
+  await Promise.all([400, 700, 900].map((w) => document.fonts.load(font(40, w)).catch(() => {})));
+
+  // The colors. The cards have a look of their own, the same whatever the
+  // app wears: a dark ground with the five pictures' colors flowing through
+  // it, and the most colorful of them as the accent. A picked primary color
+  // takes the accent's place, a picked secondary one the flow's.
+  const picked = tjCardColors();
+  // (the holographic look can be switched off: its parts then wear the primary color)
+  const holoOn = tjCardChoice().holo;
+  const tints = pics.map(tjCardTint).filter(Boolean).map(tjHsl);
+  if (!tints.length) tints.push([44, 0.62, 0.55]);
+  const vivid = tints.slice().sort((a, b) => b[1] - a[1])[0];
+  const accent = picked.primary ? tjUnhex(picked.primary) : tjRgb([vivid[0], tjClamp(vivid[1], 0.5, 0.8), 0.68]);
+  let flow;
+  if (picked.secondary) {
+    const [h, s, l] = tjHsl(tjUnhex(picked.secondary));
+    flow = [-24, 12, 0, -10, 26].map((turn, i) => [(h + turn + 360) % 360, s, tjClamp(l * (0.7 + i * 0.15), 0.1, 0.75)]);
+  } else {
+    // (a gray picture stays gray; a colorful one neither glaring nor muddy)
+    flow = tints.map(([h, s, l]) => [h, s < 0.1 ? s : tjClamp(s * 1.25, 0.55, 0.9), tjClamp(l, 0.4, 0.56)]);
+    while (flow.length < 5) flow.push(flow[flow.length % tints.length]);
+  }
+  const col = { bg: [14, 13, 18], card: [24, 23, 30], text: [245, 243, 239], muted: [182, 178, 188], accent };
+  // (a dark picked accent: small words in it get a lighter shade of it, and the lit card light words)
+  const [ah, as, al] = tjHsl(accent);
+  col.bright = al < 0.6 ? tjRgb([ah, as, 0.66]) : accent;
+  const accentDark = (0.2126 * accent[0] + 0.7152 * accent[1] + 0.0722 * accent[2]) / 255 < 0.42;
+  const holoHue = ah;
+  canvas.used = { primary: tjHex(accent), secondary: picked.secondary || tjHex(tjRgb(flow[0])) };
+
+  const artists = spec.items;
+
+  const text = (words, x, y, { size, weight = 700, color, align = "left", spacing = 0, base = "alphabetic" }) => {
+    ctx.font = font(size, weight);
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    ctx.textBaseline = base;
+    ctx.letterSpacing = `${spacing}px`;
+    ctx.fillText(words, x, y);
+    ctx.letterSpacing = "0px";
+  };
+  // (cut to a width, with an ellipsis; the font is set by the caller)
+  const cut = (words, width) => {
+    if (ctx.measureText(words).width <= width) return words;
+    let out = words;
+    while (out.length > 1 && ctx.measureText(`${out}…`).width > width) out = out.slice(0, -1);
+    return `${out.trimEnd()}…`;
+  };
+
+  // The ground: five ribbons, one per color, waving across a dark ground and
+  // blurred into each other (drawn small, then stretched: the blur is cheap
+  // that way), darkened toward the bottom where the list is read
+  ctx.fillStyle = of(col.bg);
+  ctx.fillRect(0, 0, W, H);
+  const small = document.createElement("canvas");
+  small.width = 270;
+  small.height = 480;
+  const sm = small.getContext("2d");
+  sm.fillStyle = of(col.bg);
+  sm.fillRect(0, 0, 270, 480);
+  // (each ribbon: where it enters on the left, where it leaves on the right, how thick, how far it swings)
+  const ribbons = [
+    [40, 150, 120, 70],
+    [210, 40, 110, -80],
+    [250, 330, 130, 60],
+    [400, 250, 120, -70],
+    [470, 420, 110, 50],
+  ];
+  ribbons.forEach(([y0, y1, thick, swing], i) => {
+    sm.fillStyle = of(tjRgb(flow[i]), 0.95);
+    sm.beginPath();
+    sm.moveTo(-40, y0 - thick / 2);
+    sm.bezierCurveTo(70, y0 - thick / 2 + swing, 200, y1 - thick / 2 - swing, 310, y1 - thick / 2);
+    sm.lineTo(310, y1 + thick / 2);
+    sm.bezierCurveTo(200, y1 + thick / 2 - swing, 70, y0 + thick / 2 + swing, -40, y0 + thick / 2);
+    sm.closePath();
+    sm.fill();
+  });
+  ctx.save();
+  ctx.filter = "blur(70px)";
+  ctx.drawImage(small, -80, -80, W + 160, H + 160);
+  ctx.restore();
+  // (on the wide card the lists are on the right, so it darkens that way)
+  const shade = spec.wide ? ctx.createLinearGradient(0, 0, W, 0) : ctx.createLinearGradient(0, 0, 0, H);
+  if (spec.wide) {
+    shade.addColorStop(0, of(col.bg, 0.3));
+    shade.addColorStop(0.28, of(col.bg, 0.4));
+    shade.addColorStop(0.4, of(col.bg, 0.66));
+    shade.addColorStop(1, of(col.bg, 0.72));
+  } else {
+    shade.addColorStop(0, of(col.bg, 0.3));
+    shade.addColorStop(0.6, of(col.bg, 0.28));
+    shade.addColorStop(0.74, of(col.bg, 0.62));
+    shade.addColorStop(1, of(col.bg, 0.78));
+  }
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, W, H);
+
+  if (spec.wide) {
+    text(spec.kicker, 96, 104, { size: 26, color: of(col.muted), spacing: 9 });
+    text(spec.title, 92, 186, { size: 78, weight: 900, color: of(col.accent) });
+  } else {
+    text(spec.kicker, 540, 118, { size: 26, color: of(col.muted), align: "center", spacing: 9 });
+    text(spec.title, 540, 204, { size: 78, weight: 900, color: of(col.accent), align: "center" });
+  }
+
+  const ordinal = ["1ST", "2ND", "3RD", "4TH", "5TH"];
+  // The holographic look: silver with pastel colors running through it,
+  // along the line given. The colors start at the accent's own; `shift`
+  // moves them along (each card a little differently).
+  const holo = (x0, y0, x1, y1, shift = 0) => {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    const silver = [[188, 194, 203], [146, 154, 165], [212, 217, 224], [164, 171, 181]];
+    const stops = [];
+    [0, 70, 150, 215, 290].forEach((turn, n) => stops.push(silver[n % silver.length], tjRgb([(holoHue + turn + shift) % 360, 0.7, 0.62])));
+    stops.push(silver[1]);
+    stops.forEach((c3, n) => g.addColorStop(n / (stops.length - 1), of(c3)));
+    return g;
+  };
+  const one = (i, cx, cy, w, h, turn, lit) => {
+    const r = artists[i];
+    if (!r) return;
+    const ground = lit ? col.accent : mix(col.card, col.bg, 0.25);
+    const ink = lit && !accentDark ? col.bg : col.text;
+    const soft = lit ? (accentDark ? mix(col.text, col.accent, 0.3) : mix(col.bg, col.accent, 0.1)) : col.muted;
+    const tabW = w * 0.15;
+    const pad = w * 0.075;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((turn * Math.PI) / 180);
+    ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+    ctx.shadowBlur = 40;
+    ctx.shadowOffsetY = 16;
+    ctx.beginPath();
+    ctx.roundRect(-w / 2, -h / 2, w, h, w * 0.09);
+    ctx.fillStyle = of(ground);
+    ctx.fill();
+    ctx.shadowColor = "transparent";
+    ctx.clip();
+    // (the lit card is not flat: its color swirls like ink stirred into
+    // water, with darker streams through it that take the brightness down a
+    // little. Worked out point by point on a small picture, which is then
+    // stretched over the card: each point is pushed around by a few waves,
+    // one after the other, and what it lands on says how dark it is.)
+    if (lit) {
+      const fw = 110;
+      const fh = Math.round((fw * h) / w);
+      const fluid = document.createElement("canvas");
+      fluid.width = fw;
+      fluid.height = fh;
+      const fctx = fluid.getContext("2d");
+      const px = fctx.createImageData(fw, fh);
+      for (let v = 0; v < fh; v++) {
+        for (let u = 0; u < fw; u++) {
+          let x = (u / fw) * 2.6;
+          let y = (v / fh) * 3.4;
+          for (let k = 1; k <= 4; k++) {
+            x += (0.62 / k) * Math.sin(k * y * 1.25 + 1.7 * k);
+            y += (0.62 / k) * Math.cos(k * x * 1.15 + 0.9 * k);
+          }
+          const wave = 0.5 + 0.5 * Math.sin(x * 2.1 + y * 1.6);
+          const at = (v * fw + u) * 4;
+          // (the troughs dark, the crests a little lighter than the plain color)
+          const bright = wave > 0.8;
+          const tone = bright ? 255 : 0;
+          px.data[at] = px.data[at + 1] = px.data[at + 2] = tone;
+          px.data[at + 3] = Math.round(255 * (bright ? (wave - 0.8) * 1.1 : 0.06 + Math.pow(0.8 - wave, 1.4) * 0.62));
+        }
+      }
+      fctx.putImageData(px, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(fluid, -w / 2, -h / 2, w, h);
+    }
+    // The tab down the right side: whose year it is, and the place
+    // (holographic: pastel colors running into each other down its length,
+    // starting at the accent's own, with streaks of light across it and a
+    // bright line where it meets the card)
+    const tx = w / 2 - tabW;
+    let tab = holo(tx, -h / 2, w / 2, h / 2, i * 35);
+    if (!holoOn) {
+      // (plain: the primary color running a little lighter, dark on the lit card so it still shows)
+      tab = ctx.createLinearGradient(0, -h / 2, 0, h / 2);
+      tab.addColorStop(0, of(lit ? col.bg : col.accent));
+      tab.addColorStop(1, of(lit ? mix(col.bg, col.accent, 0.25) : mix(col.accent, col.text, 0.45)));
+    }
+    ctx.fillStyle = tab;
+    ctx.fillRect(tx, -h / 2, tabW, h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(tx, -h / 2, tabW, h);
+    ctx.clip();
+    for (let n = 0; holoOn && n < 5; n++) {
+      const y = -h / 2 + h * (0.08 + n * 0.21 + ((i * 7 + n * 3) % 5) * 0.012);
+      const band = h * (n % 2 ? 0.035 : 0.07);
+      const sheen = ctx.createLinearGradient(0, y - band, 0, y + band);
+      sheen.addColorStop(0, "rgba(255, 255, 255, 0)");
+      sheen.addColorStop(0.5, `rgba(255, 255, 255, ${n % 2 ? 0.34 : 0.2})`);
+      sheen.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = sheen;
+      ctx.save();
+      ctx.translate(tx + tabW / 2, y);
+      ctx.rotate(-0.5);
+      ctx.fillRect(-tabW * 1.5, -band, tabW * 3, band * 2);
+      ctx.restore();
+    }
+    const edge = ctx.createLinearGradient(tx, 0, tx + tabW * 0.3, 0);
+    edge.addColorStop(0, "rgba(255, 255, 255, 0.4)");
+    edge.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = edge;
+    if (holoOn) ctx.fillRect(tx, -h / 2, tabW * 0.3, h);
+    ctx.restore();
+    ctx.save();
+    ctx.translate(w / 2 - tabW / 2, -h / 2 + pad);
+    ctx.rotate(Math.PI / 2);
+    const onTab = holoOn ? col.bg : lit ? col.bright : accentDark ? col.text : col.bg;
+    text(`TOAST & JAMS ${year}`, 0, 0, { size: tabW * 0.36, weight: 900, color: of(onTab), base: "middle", spacing: 1 });
+    ctx.restore();
+    ctx.save();
+    ctx.translate(w / 2 - tabW / 2, h / 2 - pad);
+    ctx.rotate(Math.PI / 2);
+    text(`${ordinal[i]} ${spec.tab}`, 0, 0, { size: tabW * 0.24, weight: 700, color: of(onTab, 0.85), base: "middle", align: "right", spacing: 2 });
+    ctx.restore();
+    // The picture, round
+    const left = -w / 2 + pad;
+    const room = w - tabW - pad * 2;
+    // The numbers at the bottom, the name over them
+    const stats = r.stats;
+    const bottom = h / 2 - pad;
+    const valueSize = w * 0.105;
+    const labelSize = w * 0.036;
+    stats.forEach(([label, value, bright], n) => {
+      const x = left + n * room * 0.46;
+      text(value, x, bottom, { size: valueSize, weight: 900, color: of(!lit && bright ? col.bright : ink) });
+      text(label, x, bottom - valueSize * 1.02, { size: labelSize, color: of(soft), spacing: 2 });
+    });
+    const lineY = bottom - valueSize * 1.02 - labelSize * 1.6;
+    ctx.fillStyle = of(ink, 0.35);
+    ctx.fillRect(left, lineY, room, 2);
+    // (the name as big as fits on one line; a long one on two)
+    let size = w * 0.15;
+    ctx.font = font(size, 900);
+    while (size > w * 0.085 && ctx.measureText(r.name).width > room) ctx.font = font((size -= 2), 900);
+    let lines = [r.name];
+    if (ctx.measureText(r.name).width > room) {
+      const words = r.name.split(" ");
+      let best = null;
+      for (let n = 1; n < words.length; n++) {
+        const pair = [words.slice(0, n).join(" "), words.slice(n).join(" ")];
+        const wide = Math.max(...pair.map((line) => ctx.measureText(line).width));
+        if (!best || wide < best.wide) best = { pair, wide };
+      }
+      lines = best ? best.pair.map((line) => cut(line, room)) : [cut(r.name, room)];
+    }
+    const nameTop = lineY - size * 0.38 - (lines.length - 1) * size * 1.05 - size;
+    // (the picture under the place badge and over the name, as big as
+    // that room allows, in the middle of it both ways)
+    const placeSize = w * 0.19;
+    const placeTop = -h / 2 + pad * 0.6;
+    const roomTop = placeTop + placeSize * 0.96;
+    const roomBottom = nameTop - h * 0.02;
+    const pr = Math.max(w * 0.14, Math.min(room * 0.42, h * 0.27, (roomBottom - roomTop) / 2));
+    const px = left + room / 2;
+    const py = (roomTop + roomBottom) / 2;
+    const outline = () => {
+      ctx.beginPath();
+      if (r.round) ctx.arc(px, py, pr, 0, Math.PI * 2);
+      else ctx.roundRect(px - pr, py - pr, pr * 2, pr * 2, pr * 0.16);
+    };
+    ctx.save();
+    outline();
+    ctx.clip();
+    ctx.fillStyle = of(mix(ground, ink, 0.12));
+    ctx.fillRect(px - pr, py - pr, pr * 2, pr * 2);
+    const pic = pics[i];
+    if (pic) {
+      const scale = Math.max((pr * 2) / pic.naturalWidth, (pr * 2) / pic.naturalHeight);
+      const dw = pic.naturalWidth * scale;
+      const dh = pic.naturalHeight * scale;
+      ctx.drawImage(pic, px - dw / 2, py - dh / 2, dw, dh);
+    } else {
+      const firsts = r.name.split(/\s+/).map((word) => word.match(/[\p{L}\p{N}]/u)?.[0]).filter(Boolean).slice(0, 2).join("").toUpperCase() || "♪";
+      text(firsts, px, py, { size: pr * 0.8, weight: 900, color: of(ink, 0.6), align: "center", base: "middle" });
+    }
+    ctx.restore();
+    outline();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = of(lit ? col.bg : col.text, 0.5);
+    ctx.stroke();
+    // The place, in a round badge in the top corner: the number is cut out
+    // of it, so the card shows through
+    // (the badge is holographic, or the primary color without that; dark on
+    // the lit card then, so it still shows. Made on its own small picture,
+    // twice the size, since cutting the number out of the card itself would
+    // cut through the card too.)
+    {
+      const d = placeSize;
+      const up = 2;
+      const badge = document.createElement("canvas");
+      badge.width = badge.height = Math.ceil(d * up);
+      const bctx = badge.getContext("2d");
+      bctx.scale(up, up);
+      bctx.beginPath();
+      bctx.arc(d / 2, d / 2, d / 2, 0, Math.PI * 2);
+      bctx.fillStyle = holoOn ? holo(0, 0, d, d, i * 35 + 60) : of(lit ? col.bg : col.bright);
+      bctx.fill();
+      bctx.font = font(d * 0.5, 900);
+      bctx.textAlign = "center";
+      bctx.textBaseline = "alphabetic";
+      const place = `#${i + 1}`;
+      const m = bctx.measureText(place);
+      // (centered on the letters themselves, not on the line they stand on)
+      const py2 = d / 2 + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+      bctx.globalCompositeOperation = "destination-out";
+      bctx.fillText(place, d / 2, py2);
+      // (a black glow inside the number, dark at its edges and clear in the
+      // middle: everything but the number, drawn with a black shadow, and of
+      // that only what falls inside the number is kept)
+      const side = badge.width;
+      const around = document.createElement("canvas");
+      around.width = around.height = side;
+      const actx = around.getContext("2d");
+      actx.fillRect(0, 0, side, side);
+      actx.globalCompositeOperation = "destination-out";
+      actx.scale(up, up);
+      actx.font = bctx.font;
+      actx.textAlign = "center";
+      actx.fillText(place, d / 2, py2);
+      const glow = document.createElement("canvas");
+      glow.width = glow.height = side;
+      const gctx = glow.getContext("2d");
+      gctx.shadowColor = "#000";
+      gctx.shadowBlur = d * 0.04 * up;
+      gctx.drawImage(around, 0, 0);
+      gctx.shadowColor = "transparent";
+      gctx.globalCompositeOperation = "destination-in";
+      gctx.scale(up, up);
+      gctx.font = bctx.font;
+      gctx.textAlign = "center";
+      gctx.fillText(place, d / 2, py2);
+      bctx.globalCompositeOperation = "source-over";
+      bctx.setTransform(1, 0, 0, 1, 0, 0);
+      // (only with the holographic look: a plain badge keeps a plain number)
+      if (holoOn) bctx.drawImage(glow, 0, 0);
+      const bx = -w / 2 + pad * 0.7;
+      // (the badge's shadow only around it: left to itself it would also
+      // fall through the cut out number and darken it. With the holographic
+      // look that is wanted, as part of the glow inside the number.)
+      ctx.save();
+      if (!holoOn) {
+        ctx.beginPath();
+        ctx.rect(-w / 2, -h / 2, w, h);
+        ctx.arc(bx + d / 2, placeTop + d / 2, d / 2 - 0.5, 0, Math.PI * 2);
+        ctx.clip("evenodd");
+      }
+      ctx.shadowColor = "rgba(0, 0, 0, 0.4)";
+      ctx.shadowBlur = 12;
+      ctx.shadowOffsetY = 3;
+      ctx.drawImage(badge, bx, placeTop, d, d);
+      ctx.restore();
+      if (!holoOn) ctx.drawImage(badge, bx, placeTop, d, d);
+    }
+    // (holographic too: the name itself on a dark card, its outline on the lit one)
+    const shine = holoOn ? holo(left, nameTop, left + room, lineY, i * 35 + 120) : of(col.bright);
+    lines.forEach((line, n) => {
+      const y = lineY - size * 0.38 - (lines.length - 1 - n) * size * 1.05;
+      if (lit && holoOn) {
+        ctx.font = font(size, 900);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        ctx.lineJoin = "round";
+        ctx.lineWidth = Math.max(4, size * 0.13);
+        ctx.strokeStyle = shine;
+        ctx.strokeText(line, left, y);
+      }
+      // (black inside a holographic outline, whatever the card's color)
+      text(line, left, y, { size, weight: 900, color: lit ? of(holoOn ? col.bg : ink) : shine });
+    });
+    // (the card's edge, last so nothing covers it; the half inside the card shows)
+    ctx.beginPath();
+    ctx.roundRect(-w / 2, -h / 2, w, h, w * 0.09);
+    ctx.lineWidth = Math.max(6, w * 0.02);
+    ctx.strokeStyle = holoOn ? holo(-w / 2, -h / 2, w / 2, h / 2, i * 35 + 200) : of(col.accent, lit ? 0 : 0.6);
+    ctx.stroke();
+    ctx.restore();
+  };
+  // (the first one big, lit and in front, the second and third leaning out
+  // from behind it, the fourth and fifth under them leaning in)
+  if (spec.wide) {
+    // The wide card: the first artist's card on the left, the four lists
+    // beside it, the year's numbers along the bottom
+    one(0, 306, 548, 420, 560, 0, true);
+    const x0 = 590;
+    const gap = 36;
+    const width = (W - 96 - x0 - gap * 3) / 4;
+    spec.lists.forEach(({ title, rows }, n) => {
+      const x = x0 + n * (width + gap);
+      text(title, x, 296, { size: 22, color: of(col.muted), spacing: 5 });
+      ctx.fillStyle = of(col.accent, 0.5);
+      ctx.fillRect(x, 314, width, 2);
+      rows.forEach((row, i) => {
+        const y = 380 + i * 96;
+        text(String(i + 1), x, y, { size: 28, weight: 900, color: of(col.bright) });
+        ctx.font = font(29, 900);
+        text(cut(row.title, width - 40), x + 40, y, { size: 29, weight: 900, color: of(col.text) });
+        ctx.font = font(21, 400);
+        if (row.sub) text(cut(row.sub, width - 40), x + 40, y + 30, { size: 21, weight: 400, color: of(col.muted) });
+      });
+    });
+    spec.stats.forEach(([value, label], n) => {
+      const x = 96 + n * 300;
+      text(value, x, 974, { size: 66, weight: 900, color: of(n ? col.text : col.bright) });
+      text(label, x, 1012, { size: 20, color: of(col.muted), spacing: 4 });
+    });
+    text("ROON: TOASTED", W - 96, 972, { size: 30, weight: 900, color: of(col.bright), spacing: 5, align: "right" });
+    text(tjSpan(year), W - 96, 1012, { size: 22, weight: 400, color: of(col.muted), align: "right" });
+    return canvas;
+  }
+  one(1, 190, 552, 318, 416, -5, false);
+  one(2, 894, 552, 318, 416, 5, false);
+  one(3, 322, 1022, 336, 436, 3, false);
+  one(4, 758, 1022, 336, 436, -3, false);
+  one(0, 540, 520, 388, 544, 0, true);
+
+  // (two lists side by side with a heading each, or one over the whole width with its numbers on the right)
+  const list = ({ title, rows }, x, width) => {
+    if (title) text(title, x, 1326, { size: 24, color: of(col.muted), spacing: 6 });
+    ctx.fillStyle = of(col.accent, 0.5);
+    ctx.fillRect(x, title ? 1344 : 1310, width, 2);
+    rows.forEach((row, i) => {
+      const y = (title ? 1412 : 1386) + i * (title ? 76 : 84);
+      const big = title ? 34 : 38;
+      text(String(i + 1), x, y, { size: big - 2, weight: 900, color: of(col.bright) });
+      let room = width - 50;
+      if (row.value) {
+        ctx.font = font(26, 700);
+        room -= ctx.measureText(row.value).width + 30;
+        text(row.value, x + width, y, { size: 26, color: of(col.bright), align: "right" });
+      }
+      ctx.font = font(big, 900);
+      text(cut(row.title, room), x + 50, y, { size: big, weight: 900, color: of(col.text) });
+      ctx.font = font(22, 400);
+      if (row.sub) text(cut(row.sub, room), x + 50, y + 31, { size: 22, weight: 400, color: of(col.muted) });
+    });
+  };
+  if (spec.lists.length > 1) {
+    list(spec.lists[0], 84, 430);
+    list(spec.lists[1], 566, 430);
+  } else list(spec.lists[0], 84, 912);
+
+  text("ROON: TOASTED", 84, 1856, { size: 30, weight: 900, color: of(col.bright), spacing: 5 });
+  text(tjSpan(year), 996, 1856, { size: 22, weight: 400, color: of(col.muted), align: "right" });
+  return canvas;
+}
+// The last section: the cards, one picked at a time (the year's, or one
+// section's), with a button to save it and one to copy it. `tags` is done
+// when the genres are in (the Genres card waits for it).
+const TJ_CARDS = [
+  ["summary", "The year"],
+  ["artists", "Artists"],
+  ["albums", "Albums"],
+  ["songs", "Songs"],
+  ["genres", "Genres"],
+  ["all", "Everything"],
+];
+let tjCardPick = "summary";
+function tjCards(c, year, tags) {
+  if (!c.artists.length) return [wrappedNote("Nothing played far enough to count.")];
+  const box = document.createElement("div");
+  box.className = "tj-cards";
+  const picks = document.createElement("div");
+  picks.className = "tj-card-picks";
+  const frame = document.createElement("div");
+  frame.className = "tj-card-frame";
+  const buttons = document.createElement("div");
+  buttons.className = "tj-card-buttons";
+  const save = document.createElement("button");
+  save.className = "wrapped-button";
+  save.textContent = "Save picture";
+  const copy = document.createElement("button");
+  copy.className = "wrapped-button";
+  copy.textContent = "Copy";
+  buttons.append(save, copy);
+  const said = wrappedNote("", "wrapped-note small");
+  said.hidden = true;
+  const say = (words, bad) => {
+    said.className = bad ? "wrapped-note error" : "wrapped-note small";
+    said.textContent = words;
+    said.hidden = false;
+  };
+  let shown = null;
+  const names = new Map(TJ_CARDS);
+  const kept = {};
+  // The colors, three ways: Auto, Presets, Pick. The last two open a row of
+  // their own under the switch (the presets as swatches; a picker each for
+  // the primary and the secondary color, showing what the card wears)
+  const colors = document.createElement("div");
+  colors.className = "tj-card-colors";
+  const ways = document.createElement("div");
+  ways.className = "tj-card-ways";
+  const presets = document.createElement("div");
+  presets.className = "tj-card-sub tj-card-presets";
+  const pickers = document.createElement("div");
+  pickers.className = "tj-card-sub";
+  const paintWays = () => {
+    const choice = tjCardChoice();
+    for (const b of ways.children) b.classList.toggle("selected", b.dataset.mode === choice.mode);
+    presets.hidden = choice.mode !== "preset";
+    pickers.hidden = choice.mode !== "pick";
+    for (const b of presets.children) b.classList.toggle("selected", b.dataset.name === choice.preset);
+  };
+  for (const [mode, label, title] of [
+    ["auto", "Auto", "Each card's own colors, taken from its five pictures"],
+    ["preset", "Presets", "A ready-made pair of colors"],
+    ["pick", "Pick", "Your own primary and secondary color"],
+  ]) {
+    const b = document.createElement("button");
+    b.className = "tj-card-way";
+    b.dataset.mode = mode;
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener("click", () => {
+      tjCardChoose({ mode });
+      paintWays();
+      show(tjCardPick, true);
+    });
+    ways.append(b);
+  }
+  for (const [name, first, second] of TJ_CARD_PRESETS) {
+    const b = document.createElement("button");
+    b.className = "tj-card-preset";
+    b.dataset.name = name;
+    b.title = name;
+    const dot = document.createElement("span");
+    dot.style.background = `linear-gradient(135deg, ${first} 0 50%, ${second} 50% 100%)`;
+    b.append(dot, name);
+    b.addEventListener("click", () => {
+      tjCardChoose({ mode: "preset", preset: name });
+      paintWays();
+      show(tjCardPick, true);
+    });
+    presets.append(b);
+  }
+  const picker = (label, which, title) => {
+    const wrap = document.createElement("label");
+    wrap.className = "tj-card-color";
+    wrap.title = title;
+    const input = document.createElement("input");
+    input.type = "color";
+    let wait = 0;
+    input.addEventListener("input", () => {
+      tjCardChoose({ mode: "pick", [which]: input.value });
+      clearTimeout(wait);
+      wait = setTimeout(() => show(tjCardPick, true), 120);
+    });
+    wrap.append(input, label);
+    pickers.append(wrap);
+    return input;
+  };
+  const primary = picker("Primary", "primary", "The cards' accent: the title, the first card and the numbers");
+  const secondary = picker("Secondary", "secondary", "The color flowing through the background");
+  // (the holographic look, on unless switched off: off, its parts wear the primary color)
+  const top = document.createElement("div");
+  top.className = "tj-card-top";
+  const holoSwitch = document.createElement("button");
+  holoSwitch.className = "tj-card-pick";
+  holoSwitch.textContent = "Holographic";
+  holoSwitch.title = "The shimmering edges, strips and names. Off, they wear the primary color.";
+  const paintHolo = () => {
+    const on = tjCardChoice().holo;
+    holoSwitch.classList.toggle("selected", on);
+    holoSwitch.setAttribute("aria-pressed", String(on));
+  };
+  holoSwitch.addEventListener("click", () => {
+    tjCardChoose({ holo: !tjCardChoice().holo });
+    paintHolo();
+    show(tjCardPick, true);
+  });
+  paintHolo();
+  top.append(ways, holoSwitch);
+  colors.append(top, presets, pickers);
+  paintWays();
+  let turn = 0;
+  const show = async (kind, again) => {
+    const mine = ++turn;
+    tjCardPick = kind;
+    for (const b of picks.children) b.classList.toggle("selected", b.dataset.kind === kind);
+    said.hidden = true;
+    // (a color change: the card on show stays until the new one is drawn)
+    if (!again) {
+      shown = null;
+      save.disabled = copy.disabled = true;
+      frame.replaceChildren(wrappedNote(kind === "genres" ? "Reading your genres..." : "Drawing your card...", "wrapped-note small"));
+    }
+    try {
+      if (kind === "genres" || kind === "all") await tags;
+      const canvas = await tjCardDraw(kind, c, year, kept);
+      // (another card was picked meanwhile)
+      if (mine !== turn) return;
+      canvas.className = canvas.width > canvas.height ? "tj-card wide" : "tj-card";
+      frame.replaceChildren(canvas);
+      shown = canvas;
+      save.disabled = copy.disabled = false;
+      primary.value = canvas.used.primary;
+      secondary.value = canvas.used.secondary;
+    } catch (err) {
+      console.error("card", err);
+      if (mine === turn) frame.replaceChildren(wrappedNote(`Couldn't draw the card: ${err}`, "wrapped-note error"));
+    }
+  };
+  for (const [kind, label] of TJ_CARDS) {
+    const b = document.createElement("button");
+    b.className = "tj-card-pick";
+    b.dataset.kind = kind;
+    b.textContent = label;
+    b.addEventListener("click", () => show(kind));
+    picks.append(b);
+  }
+  save.addEventListener("click", async () => {
+    if (!shown) return;
+    save.disabled = true;
+    try {
+      const name = tjCardPick === "summary" ? `Toast & Jams ${year}` : tjCardPick === "all" ? `Toast & Jams ${year}, everything` : `Toast & Jams ${year}, top ${names.get(tjCardPick).toLowerCase()}`;
+      const path = await invoke("wrapped_card_save", { name, data: shown.toDataURL("image/png").split(",")[1] });
+      if (path) say(`Saved as ${path}`);
+    } catch (err) {
+      say(String(err), true);
+    }
+    save.disabled = false;
+  });
+  copy.addEventListener("click", async () => {
+    if (!shown) return;
+    try {
+      const blob = await new Promise((done) => shown.toBlob(done, "image/png"));
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      say("Copied. Paste it wherever you like.");
+    } catch (err) {
+      console.warn("card copy", err);
+      say("Couldn't copy the picture. Save it instead.", true);
+    }
+  });
+  // (the buttons first: the card is taller than most windows)
+  box.append(picks, colors, buttons, said, frame);
+  // (after the box is on the page)
+  setTimeout(() => show(names.has(tjCardPick) ? tjCardPick : "summary"));
+  return [box];
+}
+// On a section with a card of its own: a button that goes to it
+function tjCardLink(kind) {
+  const b = document.createElement("button");
+  b.className = "tj-card-link";
+  b.textContent = "Save as a card";
+  b.title = "Opens this section's card in Your card, to save or copy as a picture";
+  b.addEventListener("click", () => {
+    tjCardPick = kind;
+    [...document.querySelectorAll(".tj-tab")].find((t) => t.textContent.startsWith("Your card"))?.click();
+  });
+  return b;
+}
+
+// The year's top songs as a Roon playlist, made only when asked for
+function tjPlaylist(c, year) {
+  const songs = c.songs.slice(0, TJ_PLAYLIST_SONGS);
+  if (!songs.length) return [wrappedNote("Nothing played far enough to count.")];
+  const name = `Toast & Jams ${year}`;
+  const box = document.createElement("div");
+  box.className = "tj-playlist";
+  const ask = document.createElement("h3");
+  ask.textContent = `Want a Toast & Jams playlist of your favorite songs of ${year}?`;
+  const words = wrappedNote(`Your top ${songs.length.toLocaleString()} songs of ${year}, most played first, saved in Roon as "${name}".`, "wrapped-note small");
+  const make = document.createElement("button");
+  make.className = "wrapped-button";
+  make.textContent = "Make the playlist";
+  const said = wrappedNote("", "wrapped-note small");
+  said.hidden = true;
+  make.addEventListener("click", async () => {
+    const again = make.textContent;
+    make.disabled = true;
+    make.textContent = "Making it...";
+    said.hidden = true;
+    try {
+      const made = await invoke("wrapped_year_playlist", {
+        name,
+        description: `Your top songs of ${year}, from Roon: Toasted.`,
+        songs: songs.map((r) => ({ title: r.name, artist: r.artist })),
+      });
+      make.textContent = "Made";
+      said.className = "wrapped-note small";
+      said.textContent = `"${made.name}" is in your Roon playlists with ${made.made.toLocaleString()} songs.${made.missing.length ? ` ${made.missing.length.toLocaleString()} left out, since Roon no longer has them: ${made.missing.slice(0, 8).join("; ")}${made.missing.length > 8 ? "; and more" : ""}.` : ""}`;
+    } catch (err) {
+      make.disabled = false;
+      make.textContent = again;
+      said.className = "wrapped-note error";
+      said.textContent = String(err);
+    }
+    said.hidden = false;
+  });
+  box.append(ask, words, make, said);
+  // (one by that name is there already: said before a second one is made)
+  invoke("library_playlists")
+    .then((all) => {
+      if (make.disabled || !all.some((p) => p.name === name)) return;
+      make.textContent = "Make it again";
+      said.className = "wrapped-note small";
+      said.textContent = `"${name}" is already in your Roon playlists. Making it again adds a second one beside it.`;
+      said.hidden = false;
+    })
+    .catch(() => {});
+  // (the songs as the same rows the top lists use: place, cover, song and artist, plays)
+  const list = tjRanks(songs.map((r, i) => ({ place: i + 1, art: tjArt({ imageKey: r.imageKey, name: r.name }, 44), title: r.name, sub: r.artist, value: `${r.plays.toLocaleString()} plays`, open: r.albumId ? () => openFromHistory("album", { albumId: r.albumId }) : null })));
+  return [box, list];
+}
+
+// Every year side by side, newest first. Counting twenty years takes a
+// while, so a year's numbers are kept (in the window's own storage) with the
+// number of plays they were counted from: a year is only counted again when
+// that number has changed, which for a year gone by is as good as never
+const TJ_SUMS_KEY = "tj-year-sums-4";
+let tjSums = null;
+let tjSumRun = null;
+let tjSumSaid = null;
+function tjSumsKept() {
+  if (!tjSums) {
+    tjSums = new Map();
+    try {
+      for (const [y, sum] of Object.entries(JSON.parse(localStorage.getItem(TJ_SUMS_KEY) || "{}"))) tjSums.set(Number(y), sum);
+    } catch (err) {
+      console.warn("year sums", err);
+    }
+  }
+  return tjSums;
+}
+// Counts the years not yet counted (or changed since), one after the other;
+// one run at a time, which goes on when the page is left. `stampOf` says how
+// many plays a year has now, `said` hears which year is being counted
+function tjSumYears(years, stampOf, said) {
+  const kept = tjSumsKept();
+  tjSumRun ??= (async () => {
+    // (so the run is in `tjSumRun` before its first step)
+    await null;
+    try {
+      for (const y of years) {
+        const stamp = stampOf(y);
+        if (stamp && kept.get(y)?.stamp === stamp) continue;
+        tjSumSaid?.(y);
+        // (read apart from the page's own years, so twenty years of plays aren't all held at once)
+        const got = await (tjYears.get(y) ?? invoke("wrapped_year_plays", { from: tjFrom(y), to: tjTo(y) }));
+        const c = tjCount(got.plays.filter((p) => !(p.title === "Living Queue" && p.artist === "Roon: Toasted")));
+        const from = tjFrom(y);
+        kept.set(y, {
+          stamp,
+          seconds: c.seconds,
+          counted: c.counted,
+          scrobbles: c.scrobbles,
+          artists: c.artists.length,
+          fresh: c.artists.filter((a) => a.artistFirst >= from).length,
+          topArtist: tjTop(c.artists),
+          topAlbum: c.albums[0] ? `${c.albums[0].name}, ${c.albums[0].artist} (${c.albums[0].plays})` : "",
+          topSong: c.songs[0] ? `${c.songs[0].name}, ${c.songs[0].artist} (${c.songs[0].plays})` : "",
+        });
+        try {
+          localStorage.setItem(TJ_SUMS_KEY, JSON.stringify(Object.fromEntries(kept)));
+        } catch (err) {
+          console.warn("year sums", err);
+        }
+      }
+    } finally {
+      tjSumRun = null;
+    }
+  })();
+  tjSumSaid = said;
+  return tjSumRun;
+}
+function tjAllYears(years, lfm) {
+  const kept = tjSumsKept();
+  const rows = [];
+  const bars = [];
+  let scrobbled = false;
+  let best = null;
+  for (const y of years) {
+    const sum = kept.get(y);
+    if (!sum || !sum.counted) continue;
+    scrobbled ||= sum.scrobbles > 0;
+    if (!best || sum.counted > best.sum.counted) best = { y, sum };
+    bars.unshift({ y, sum });
+    rows.push([{ text: String(y), lfm: lfm(y), roon: !lfm(y) }, tjNum(tjTime(sum.seconds)), tjNum(sum.counted), tjNum(sum.artists), tjNum(sum.fresh), sum.topArtist, sum.topAlbum, sum.topSong]);
+  }
+  const table = tjTable(["Year", { text: "Time", num: true }, { text: "Plays", num: true }, { text: "Artists", num: true }, { text: "New artists", num: true }, "Top artist", "Top album", "Top song"], rows);
+  if (!best) return [wrappedNote("Nothing played far enough to count.")];
+  // A click on a year's bar shows that year alone under the bars
+  const one = document.createElement("div");
+  one.className = "tj-one";
+  one.hidden = true;
+  const show = (y, sum) => {
+    one.hidden = !sum;
+    if (!sum) return;
+    const head = document.createElement("h3");
+    head.textContent = String(y);
+    if (lfm(y)) {
+      const mark = document.createElement("span");
+      mark.className = "tj-lfm";
+      mark.textContent = "L.FM";
+      head.append(" ", mark);
+    }
+    // ("Name (12)" as the name and its plays)
+    const top = (label, text) => {
+      if (!text) return null;
+      const m = text.match(/^(.*) \(([\d,.\s]+)\)$/);
+      return { place: "", title: m ? m[1] : text, sub: label, value: m ? `${m[2]} plays` : "" };
+    };
+    one.replaceChildren(
+      head,
+      tjTiles([
+        [tjHours(sum.seconds), "listened"],
+        [sum.counted.toLocaleString(), "listens"],
+        [sum.artists.toLocaleString(), "artists"],
+        [sum.fresh.toLocaleString(), "new artists"],
+      ]),
+      tjRanks([top("Top artist", sum.topArtist), top("Top album", sum.topAlbum), top("Top song", sum.topSong)].filter(Boolean)),
+    );
+    tjReveal(one);
+  };
+  const out = [
+    tjHero({ kicker: "Your biggest year", big: String(best.y), sub: `${best.y === years[0] ? "This one is your biggest yet" : `Nothing has topped ${best.y} so far`}: ${best.sum.counted.toLocaleString()} listens to ${best.sum.artists.toLocaleString()} artists${best.sum.topArtist ? `, most of all ${best.sum.topArtist.replace(/ \([\d,.\s]+\)$/, "")}` : ""}.` }),
+    tjBars(bars.map(({ y, sum }) => ({ label: `'${String(y).slice(2)}`, value: sum.counted, top: y === best.y, tip: `${y}: ${sum.counted.toLocaleString()} listens${lfm(y) ? ", filled in from Last.fm" : ""}`, pick: (on) => show(y, on ? sum : null) }))),
+    one,
+    tjMore("Show everything", table),
+  ];
+  if (scrobbled) out.push(wrappedNote("Years marked L.FM are filled in from your Last.fm scrobbles, where Roon's history has nothing. Last.fm doesn't say how long a song played, so their time only counts the songs your library knows the length of, and is too low.", "wrapped-note small"));
+  return out;
+}
+
+// The songs a section plays in the "Full experience" (null: whatever plays
+// goes on). Each is what the section is about: the top artist's songs on
+// Top artists, the biggest day's on Days 1, and so on
+function tjSongsFor(view, part, c, year) {
+  // (a track that is only silence, the gap before a hidden song, is nothing to play for a section)
+  const pick = (rows, n = 10) => rows.filter((r) => !/^\W*silence\W*$/i.test(r.name)).slice(0, n).map((r) => ({ title: r.name, artist: r.artist }));
+  const top = (plays, n) => pick(tjCount(plays).songs, n);
+  const lower = (s) => (s || "").toLowerCase();
+  const most = (map) => [...map.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const tally = (plays, keyOf, amount = (p) => p.seconds || 0) => {
+    const map = new Map();
+    for (const p of plays) map.set(keyOf(p), (map.get(keyOf(p)) || 0) + amount(p));
+    return map;
+  };
+  if (view === "overview") {
+    // (the first song of the year, then the year's favorites)
+    const first = c.plays[0];
+    // (not the very top ones: those are the Top songs section's own)
+    return [...(first ? [{ title: first.title, artist: first.artist }] : []), ...pick(c.songs.slice(5))];
+  }
+  if (view === "artists") {
+    const a = c.artists[0];
+    return a ? top(c.plays.filter((p) => lower(p.artist) === lower(a.name))) : null;
+  }
+  if (view === "albums") {
+    const a = c.albums[0];
+    return a ? top(c.plays.filter((p) => lower(p.album) === lower(a.name) && lower(p.artist) === lower(a.artist)), 20) : null;
+  }
+  if (view === "genres") {
+    // (the top genre's and the top country's songs, once Roon's genres are read)
+    if (!tjFacts || !tjGenreTree) return null;
+    const { genres, countries } = tjTagged(c);
+    const best = (part === 0 ? genres : countries).list[0];
+    if (!best) return null;
+    // (the artist the section names as leading it comes first: the genre's most played songs alone
+    // gave Tool for a genre that Gojira leads, Gojira's top songs being spread over more titles)
+    const leads = lower(best.artists[0]?.name);
+    const theirs = top(best.part.filter((p) => lower(p.artist) === leads), 5);
+    return [...theirs, ...top(best.part).filter((song) => lower(song.artist) !== leads)];
+  }
+  // (the top song's own part plays the top song)
+  if (view === "songs" && part === 1) return pick(c.songs, 1);
+  // (the playlist starts on its first song, which is the top song again)
+  if (view === "playlist" || view === "card") return pick(c.songs, 1);
+  if (view === "songs") return pick(c.songs, 25);
+  if (view === "months") {
+    // (each month's top song, the year's first month first)
+    const out = [];
+    for (const m of TJ_MONTHS) {
+      const song = tjCount(c.plays.filter((p) => new Date(p.at).getMonth() === m)).songs[0];
+      if (song) out.push({ title: song.name, artist: song.artist });
+    }
+    return out;
+  }
+  if (view === "days") {
+    if (part === 0) {
+      const day = most(tally(c.plays, (p) => tjDayKey(p.at)));
+      return top(c.plays.filter((p) => tjDayKey(p.at) === day));
+    }
+    if (part === 1) {
+      const from = tjFrom(year);
+      return top(c.plays.filter((p) => p.artistFirst >= from));
+    }
+    const of = part === 2 ? (p) => new Date(p.at).getDay() : (p) => new Date(p.at).getHours();
+    const best = most(tally(c.plays, of));
+    return top(c.plays.filter((p) => of(p) === best));
+  }
+  if (view === "eras") {
+    const dated = c.plays.filter((p) => p.counts && p.year && p.year <= year);
+    if (!dated.length) return null;
+    const one = () => 1;
+    if (part === 1) {
+      const decade = most(tally(dated, (p) => Math.floor(p.year / 10) * 10, one));
+      return top(dated.filter((p) => Math.floor(p.year / 10) * 10 === decade));
+    }
+    const years = tally(dated, (p) => p.year, one);
+    if (part === 2) {
+      const y = most(years);
+      return top(dated.filter((p) => p.year === y));
+    }
+    let span = { start: 0, plays: -1 };
+    for (const y of years.keys()) {
+      let n = 0;
+      for (let i = 0; i < 5; i++) n += years.get(y + i) || 0;
+      if (n > span.plays) span = { start: y, plays: n };
+    }
+    return top(dated.filter((p) => p.year >= span.start && p.year < span.start + 5));
+  }
+  return null;
+}
+
+const TJ_ARROW = (way) => `<span class="tj-side-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${way < 0 ? "m15 18-6-6 6-6" : "m9 18 6-6-6-6"}"/></svg></span>`;
+
+// A Full experience whose page is one step back (an artist or album was
+// opened from it): it plays on for as long as that page stays up. Back takes
+// it up again (the page finds it on its entry); anything else ends it.
+function tjSoundAway(entry) {
+  const watch = setInterval(() => {
+    const top = wrappedStack.at(-1);
+    if (!wrapped.hidden && top === entry) return clearInterval(watch);
+    // (the page on top is told by its place, right above this one: an artist's entry is swapped for another
+    // once Roon has named it. A page opened from there is one step further, and ends it)
+    if (!wrapped.hidden && wrappedStack.at(-2) === entry) return;
+    clearInterval(watch);
+    delete entry.sound;
+    invoke("wrapped_jams_end").catch((err) => wrappedToast(String(err)));
+  }, 500);
+}
+
+// Where the page was when it was handed to its own window (read by that
+// window as it opens)
+const TJ_HANDOVER = "tj-handover";
+
+// What the page inside Wrapped shows while the window has it
+function tjAway() {
+  const box = document.createElement("div");
+  box.className = "tj-away";
+  const title = document.createElement("h2");
+  title.textContent = "Toast & Jams is open in its own window";
+  const text = document.createElement("p");
+  text.textContent = "It comes back here when that window is closed.";
+  const row = document.createElement("div");
+  row.className = "tj-away-row";
+  const showIt = document.createElement("button");
+  showIt.className = "wrapped-button";
+  showIt.textContent = "Show the window";
+  showIt.addEventListener("click", () => invoke("open_window", { window: "toastjams" }).catch((err) => wrappedToast(String(err))));
+  const back = document.createElement("button");
+  back.className = "wrapped-button";
+  back.textContent = "Bring it back here";
+  back.addEventListener("click", () => invoke("jams_window_close").catch((err) => wrappedToast(String(err))));
+  row.append(showIt, back);
+  box.append(title, text, row);
+  return box;
+}
+
+// Where the window is (year, section, a Full experience under way), kept up
+// to date by it for the page in Wrapped to carry on from when it closes
+const TJ_WINDOW_AT = "tj-window-at";
+
+if (!SOLO) {
+  // (an artist or album clicked in the window: it opens here)
+  listen("tj-open", (event) => {
+    if (wrapped.hidden) setWrappedOpen(true);
+    openFromHistory(event.payload.kind, event.payload.row);
+  });
+  // (the window opened while the page is up in Wrapped: the page goes blank)
+  listen("toastjams-open", () => {
+    if (!wrapped.hidden && wrappedStack.at(-1)?.page === "toastjams") renderWrapped();
+  });
+  // The window closed: the page comes back in Wrapped where the window was,
+  // and with Wrapped up on that page a Full experience plays on here. (Else
+  // Rust ends it a moment later: nobody said they keep it.)
+  listen("toastjams-closed", async () => {
+    let at = null;
+    try {
+      at = JSON.parse(localStorage.getItem(TJ_WINDOW_AT) || "null");
+    } catch {}
+    localStorage.removeItem(TJ_WINDOW_AT);
+    const entry = wrappedStack.at(-1);
+    if (wrapped.hidden || entry?.page !== "toastjams") return;
+    if (at) {
+      entry.year = at.year;
+      entry.view = at.view;
+      entry.part = at.part;
+      const shown = await appWindow.isVisible().catch(() => false);
+      if (at.sound && shown && (await invoke("wrapped_jams_keep").catch(() => false))) entry.sound = at.sound;
+    }
+    renderWrapped();
+  });
+}
+
+// ----- The corner toaster: Toast & Jams' invitation. A small toaster at
+// the bottom right of Wrapped's pages, the year on a slice of toast bobbing
+// in it, from the day the year is out (December 1) through January. A click
+// drops a plate into the middle of the page (Dig in opens Toast & Jams,
+// Later closes it); its X hides it. Opened, put off or hidden, it is gone
+// until the next year's toast -----
+// (the year that is over: Toast & Jams' years run December to November)
+function tjDoneYear() {
+  const now = new Date();
+  return now.getMonth() === 11 ? now.getFullYear() : now.getFullYear() - 1;
+}
+const tjInviteOn = () => wrappedSettings?.toastJamsInvite !== false;
+let tjInviteEl = null;
+let tjInviteTitle = "";
+function tjInviteDone(year) {
+  localStorage.setItem("tj-invite-done", String(year));
+  tjInvitePaint();
+}
+// Put off with Later: it is gone for the day and back the next, when Wrapped
+// is first opened, on each of the three days after the first Later. After
+// those, or once Toast & Jams has been opened, it stays away
+const TJ_INVITE_DAYS = 3;
+const tjDay = (d = new Date()) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+function tjInviteLater(year) {
+  let kept = null;
+  try {
+    kept = JSON.parse(localStorage.getItem("tj-invite-later"));
+  } catch {
+    // (unreadable: as if never put off)
+  }
+  const first = kept?.year === year && kept.first ? kept.first : Date.now();
+  localStorage.setItem("tj-invite-later", JSON.stringify({ year, first, last: tjDay() }));
+  tjInvitePaint();
+}
+// (whether a toaster put off with Later is away: for today, or for good once its days are over)
+function tjInviteAway(year) {
+  let kept = null;
+  try {
+    kept = JSON.parse(localStorage.getItem("tj-invite-later"));
+  } catch {
+    return false;
+  }
+  if (!kept || kept.year !== year) return false;
+  if (kept.last === tjDay()) return true;
+  const start = new Date(kept.first);
+  start.setHours(0, 0, 0, 0);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((today - start) / 86400000) > TJ_INVITE_DAYS;
+}
+// Toast & Jams' entry in the side menu and in the top bar glows three
+// times, to say where the toaster went. The menu and the bar are drawn
+// again when a page opens, so the glow is kept up for its whole length: an
+// entry drawn anew joins in where the glow is by then
+const TJ_GLOW_MS = 1400;
+const TJ_GLOW_TIMES = 3;
+let tjGlowWatch = null;
+function tjGlow() {
+  const began = performance.now();
+  clearInterval(tjGlowWatch);
+  for (const el of document.querySelectorAll(".tj-glow")) el.classList.remove("tj-glow");
+  const tick = () => {
+    const at = performance.now() - began;
+    const over = at >= TJ_GLOW_MS * TJ_GLOW_TIMES;
+    for (const el of document.querySelectorAll(".wrapped-side-btn, .wrapped-nav-link")) {
+      if ((el.textContent || "").trim() !== "Toast & Jams") continue;
+      if (over) {
+        el.classList.remove("tj-glow");
+        el.style.animationDelay = "";
+      } else if (!el.classList.contains("tj-glow")) {
+        el.style.animationDelay = `${-Math.round(at)}ms`;
+        el.classList.add("tj-glow");
+      }
+    }
+    if (over) clearInterval(tjGlowWatch);
+  };
+  tick();
+  tjGlowWatch = setInterval(tick, 120);
+}
+function tjInvitePaint(title) {
+  // Put off with Later: the next page opened makes Toast & Jams' entry in
+  // the menu (and in the bar) glow a few times, once
+  if (title !== undefined && title !== tjInviteTitle && localStorage.getItem("tj-invite-glow") === "1" && title !== "Toast & Jams") {
+    localStorage.removeItem("tj-invite-glow");
+    setTimeout(tjGlow, 500);
+  }
+  if (title !== undefined) tjInviteTitle = title;
+  const month = new Date().getMonth();
+  const year = tjDoneYear();
+  // (Toast & Jams opened, by any way to it: the invitation has done its work)
+  if (!SOLO && title === "Toast & Jams" && (month === 11 || month === 0)) localStorage.setItem("tj-invite-done", String(year));
+  const show = !SOLO && (month === 11 || month === 0) && tjOn() && tjInviteOn() && tjInviteTitle !== "Toast & Jams" && localStorage.getItem("tj-invite-done") !== String(year) && !tjInviteAway(year);
+  if (!show) {
+    tjInviteEl?.remove();
+    tjInviteEl = null;
+    return;
+  }
+  if (tjInviteEl?.dataset.year === String(year)) return;
+  tjInviteEl?.remove();
+  const box = document.createElement("div");
+  box.className = "tj-invite";
+  box.dataset.year = String(year);
+  const open = document.createElement("button");
+  open.className = "tj-invite-toaster";
+  open.title = `Toast & Jams ${year}: your year in Roon`;
+  open.setAttribute("aria-label", open.title);
+  open.innerHTML = `<svg viewBox="0 0 124 112" aria-hidden="true">
+    <g class="tj-invite-slice">
+      <path d="M40 6c-9 0-13 5-13 11 0 4 2 7 6 8v41h58V25c4-1 6-4 6-8 0-6-4-11-13-11z" fill="#e6b672" stroke="#a9692c" stroke-width="3" stroke-linejoin="round"/>
+      <text x="62" y="43" text-anchor="middle" font-size="17" font-weight="800" fill="#7a4513">${year}</text>
+    </g>
+    <rect class="tj-invite-body" x="12" y="54" width="94" height="50" rx="13"/>
+    <rect class="tj-invite-slot" x="28" y="54" width="62" height="7" rx="3.5"/>
+    <rect class="tj-invite-lever" x="106" y="66" width="10" height="6" rx="3"/>
+    <rect class="tj-invite-foot" x="24" y="103" width="14" height="5" rx="2.5"/>
+    <rect class="tj-invite-foot" x="80" y="103" width="14" height="5" rx="2.5"/>
+    <text class="tj-invite-name" x="59" y="86" text-anchor="middle" font-size="11.5" font-weight="800">Toast &amp; Jams</text>
+  </svg>`;
+  const hide = document.createElement("button");
+  hide.className = "tj-invite-x";
+  hide.title = "Hide the toaster";
+  hide.setAttribute("aria-label", "Hide the toaster");
+  hide.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+  hide.addEventListener("click", (event) => {
+    event.stopPropagation();
+    // (hidden for good, so no glow to say where it went)
+    localStorage.removeItem("tj-invite-glow");
+    tjInviteDone(year);
+  });
+  open.addEventListener("click", () => tjPlate(year));
+  box.append(open, hide);
+  wrapped.append(box);
+  tjInviteEl = box;
+}
+// The plate: toast with jam, what it is, and the two ways on
+function tjPlate(year) {
+  wrapped.querySelector(".tj-plate-shade")?.remove();
+  const shade = document.createElement("div");
+  shade.className = "tj-plate-shade";
+  const card = document.createElement("div");
+  card.className = "tj-plate";
+  card.setAttribute("role", "dialog");
+  card.setAttribute("aria-label", `Toast & Jams ${year}`);
+  const toast = document.createElement("button");
+  toast.className = "tj-plate-toast";
+  toast.title = "Dig in";
+  toast.setAttribute("aria-label", "Dig in");
+  toast.innerHTML = `<svg viewBox="0 0 260 190" aria-hidden="true">
+    <ellipse class="tj-plate-shadow" cx="130" cy="166" rx="112" ry="16"/>
+    <ellipse class="tj-plate-rim" cx="130" cy="150" rx="122" ry="30"/>
+    <ellipse class="tj-plate-well" cx="130" cy="148" rx="92" ry="20"/>
+    <g class="tj-plate-slice" transform="rotate(-7 130 90)">
+      <path d="M92 22c-17 0-25 9-25 21 0 8 4 13 11 15v84h104V58c7-2 11-7 11-15 0-12-8-21-25-21z" fill="#e6b672" stroke="#a9692c" stroke-width="5" stroke-linejoin="round"/>
+      <path class="tj-plate-jam" d="M88 62c8-9 20-4 28-8 10-5 22-9 33-2 9 6 22 2 25 14 3 11-6 16-4 27 2 12-6 22-18 22-10 0-15 8-26 8-12 0-16-9-27-10-12-1-18-10-16-21 2-10-5-19 5-30z"/>
+      <path class="tj-plate-shine" d="M98 70c7-6 16-3 24-6" fill="none" stroke-width="5" stroke-linecap="round"/>
+    </g>
+  </svg>`;
+  const title = document.createElement("h2");
+  title.textContent = `Toast & Jams ${year}`;
+  const tag = document.createElement("p");
+  tag.className = "tj-plate-tag";
+  tag.textContent = "Here's the spread on your year, slice by slice.";
+  const words = document.createElement("p");
+  words.className = "tj-plate-words";
+  words.textContent = "Your year in Roon is ready: your top artists, albums and songs, your biggest days, and a card to share.";
+  const row = document.createElement("div");
+  row.className = "tj-plate-row";
+  const dig = document.createElement("button");
+  dig.className = "wrapped-button tj-plate-dig";
+  dig.textContent = "Dig in";
+  const later = document.createElement("button");
+  later.className = "wrapped-button tj-plate-later";
+  later.textContent = "Later";
+  row.append(dig, later);
+  card.append(toast, title, tag, words, row);
+  shade.append(card);
+  const close = () => {
+    document.removeEventListener("keydown", onKey, true);
+    shade.remove();
+  };
+  // (Escape and a click beside the plate only close it: the toaster stays)
+  const onKey = (event) => {
+    if (event.key !== "Escape") return;
+    // (Wrapped closed with the plate up: the key is not the plate's any more)
+    if (!shade.isConnected || wrapped.hidden) return close();
+    event.stopPropagation();
+    close();
+  };
+  document.addEventListener("keydown", onKey, true);
+  shade.addEventListener("click", (event) => {
+    if (event.target === shade) close();
+  });
+  const go = () => {
+    close();
+    tjInviteDone(year);
+    openWrappedPage({ page: "toastjams", year });
+  };
+  toast.addEventListener("click", go);
+  dig.addEventListener("click", go);
+  later.addEventListener("click", () => {
+    close();
+    // (the next page opened points at where Toast & Jams is: see tjInvitePaint)
+    localStorage.setItem("tj-invite-glow", "1");
+    tjInviteLater(year);
+    // (and right away, on the page that is open)
+    tjGlow();
+  });
+  wrapped.append(shade);
+  dig.focus();
+}
+listen("wrapped-settings-changed", () => setTimeout(() => tjInvitePaint(), 0));
+
+WRAPPED_PAGES.toastjams = async function (entry) {
+  wrappedHeading("Toast & Jams", "Here's the spread on your year, slice by slice");
+  if (wrappedNeedsLibrary()) return;
+  const ticket = ++wrappedTicket;
+  // Handed to its own window (the expand button, or opened from the tray):
+  // the page here stays blank for as long as that window is open
+  if (!SOLO && (await invoke("jams_window_open").catch(() => false))) {
+    if (ticket !== wrappedTicket) return;
+    wrappedBody.replaceChildren(tjAway());
+    return;
+  }
+  if (ticket !== wrappedTicket) return;
+  // The page is in the playing album's colors, also when the app isn't (its
+  // sections match the song they play); the app's own come back when it is left
+  if (tjColorsOn()) {
+    tjColorsOwner = ticket;
+    if (!colorsForced) {
+      colorsForced = true;
+      applyColors();
+    }
+    const watch = setInterval(() => {
+      if (ticket === wrappedTicket && !wrapped.hidden) return;
+      clearInterval(watch);
+      // (unless the page was opened again meanwhile: that visit keeps them)
+      if (tjColorsOwner !== ticket) return;
+      colorsForced = false;
+      applyColors();
+    }, 500);
+  } else if (colorsForced) {
+    colorsForced = false;
+    applyColors();
+  }
+  // A year comes out when it is over, on December 1, as Spotify's does: the
+  // one running now stays out of sight until then. (Someone whose history
+  // starts in the running year sees that one, marked "so far".)
+  const thisYear = tjYearOf(Date.now());
+  entry.year ??= thisYear - 1;
+  entry.view ||= "start";
+  let got;
+  try {
+    historyStatus = await invoke("wrapped_history_status");
+    got = await tjLoad(entry.year);
+  } catch (err) {
+    if (ticket === wrappedTicket) wrappedFailed(err);
+    return;
+  }
+  if (ticket !== wrappedTicket) return;
+  wrappedBody.replaceChildren();
+  if (!historyStatus.plays) {
+    wrappedBody.append(wrappedNote("Roon's play history hasn't been read yet. Open History once and it is read from Roon."));
+    return;
+  }
+  const firstYear = got.oldest ? tjYearOf(got.oldest) : thisYear;
+  const newest = Math.max(firstYear, thisYear - 1);
+  const years = [];
+  for (let y = newest; y >= firstYear; y--) years.push(y);
+  if (entry.year > newest || entry.year < firstYear) {
+    entry.year = newest;
+    got = await tjLoad(entry.year);
+    if (ticket !== wrappedTicket) return;
+  }
+  // Which years are filled in from Last.fm (their L.FM mark)
+  let marks = [];
+  try {
+    marks = await invoke("wrapped_year_marks", { bounds: [...years.map((y) => tjFrom(y)).reverse(), tjTo(newest)] });
+  } catch (err) {
+    console.warn("year marks", err);
+  }
+  if (ticket !== wrappedTicket) return;
+  // (the marks come back oldest year first)
+  const markOf = (y) => marks[y - firstYear];
+  // (a remembered year whose plays have changed since is read again)
+  for (const y of years) {
+    const stamp = markOf(y) ? `${markOf(y).roon}:${markOf(y).lastfm}` : "";
+    if (tjYears.has(y) && tjYearStamps.has(y) && tjYearStamps.get(y) !== stamp) tjYears.delete(y);
+    tjYearStamps.set(y, stamp);
+  }
+  const lfmYear = (y) => {
+    const m = markOf(y);
+    return !!m && m.lastfm > 0 && m.lastfm / (m.lastfm + m.roon) >= TJ_LFM_SHARE;
+  };
+  // The years side by side are counted from the moment the page is opened,
+  // so they are there (or well on the way) when their section is reached
+  let counting = null;
+  const yearsDone = tjSumYears(years, (y) => (markOf(y) ? `${markOf(y).roon}:${markOf(y).lastfm}` : ""), (y) => {
+    counting = y;
+    wrappedBody.querySelector(".tj-counting")?.replaceChildren(`Counting the years... ${y}`);
+  }).catch((err) => console.warn("year sums", err));
+  const yearName = (y, into) => {
+    into.replaceChildren(String(y));
+    into.append(" ", lfmYear(y) ? tjLfm() : tjRoon());
+  };
+  const yearRow = document.createElement("div");
+  yearRow.className = "tj-year";
+  const yearButton = document.createElement("button");
+  yearButton.className = "wrapped-button small tj-year-button";
+  const yearText = document.createElement("span");
+  yearButton.append(yearText);
+  yearButton.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>');
+  yearButton.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (wrapped.querySelector(".tj-year-menu")) return closePlayMenu();
+    closePlayMenu();
+    const menu = document.createElement("div");
+    menu.className = "wrapped-popmenu tj-year-menu";
+    for (const y of years) {
+      const m = markOf(y);
+      if (m && !m.roon && !m.lastfm) continue;
+      const item = document.createElement("button");
+      item.className = `tj-year-item${y === entry.year ? " selected" : ""}`;
+      yearName(y, item);
+      if (m?.lastfm) item.title = `${m.lastfm.toLocaleString()} plays from Last.fm, ${m.roon.toLocaleString()} from Roon`;
+      item.addEventListener("click", () => {
+        closePlayMenu();
+        entry.year = y;
+        show();
+      });
+      menu.append(item);
+    }
+    wrapped.append(menu);
+    const a = yearButton.getBoundingClientRect();
+    const w = wrapped.getBoundingClientRect();
+    menu.style.left = `${a.left - w.left}px`;
+    menu.style.top = `${a.bottom - w.top + 4}px`;
+    menu.style.maxHeight = `${Math.max(120, w.height - (a.bottom - w.top) - 16)}px`;
+    menu.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
+  });
+  yearRow.append(yearButton);
+  // The sections across the top, the one being looked at big: it is the
+  // page's title
+  const tabs = document.createElement("div");
+  tabs.className = "tj-tabs";
+  const holder = document.createElement("div");
+  holder.className = "tj-page";
+  // Back and Next: the whole left and right side of the section
+  const side = (way, label) => {
+    const button = document.createElement("button");
+    button.className = `tj-side ${way < 0 ? "back" : "next"}`;
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.innerHTML = TJ_ARROW(way);
+    return button;
+  };
+  const back = side(-1, "Back");
+  const next = side(1, "Next");
+  let step = { back: null, next: null };
+  back.addEventListener("click", () => step.back?.());
+  next.addEventListener("click", () => step.next?.());
+  // (which way the next section comes in from: 1 from the right, -1 from the left, 0 just fades)
+  let slide = 0;
+  // The "Full experience": the sections' songs play on the zone, whose queue
+  // is remembered at the start and put back when it ends (stopped, back at
+  // the start page, or the page left)
+  let sound = null;
+  // (when the page itself was last clicked: tells a page opened from it from one opened in the menu)
+  let clickedInside = -1e9;
+  // (and the last click anywhere else, the menu or the top bar: a page opened by that one is not one of
+  // this page's own)
+  let clickedBeside = -1e9;
+  const beside = (event) => {
+    if (!holder.isConnected) return document.removeEventListener("click", beside, true);
+    if (!stage.contains(event.target)) clickedBeside = performance.now();
+  };
+  document.addEventListener("click", beside, true);
+  const soundRow = document.createElement("div");
+  soundRow.className = "tj-sound";
+  soundRow.hidden = true;
+  const soundText = document.createElement("span");
+  const soundStop = document.createElement("button");
+  soundStop.className = "wrapped-button small";
+  soundStop.textContent = "Stop the sound";
+  soundRow.append(soundText, soundStop);
+  const endSound = async () => {
+    if (!sound) return;
+    clearInterval(sound.watch);
+    sound = null;
+    soundRow.hidden = true;
+    try {
+      await invoke("wrapped_jams_end");
+    } catch (err) {
+      wrappedToast(String(err));
+    }
+  };
+  soundStop.addEventListener("click", endSound);
+  // (a Full experience under way is taken on as it is: begun here, or handed over by the page in Wrapped)
+  const takeSound = (from) => {
+    sound = {
+      zoneId: from.zoneId,
+      keys: from.keys,
+      at: from.at,
+      says: from.says,
+      watch: setInterval(() => {
+        // (Wrapped closed, Back from its first page: left like any other way)
+        if (ticket === wrappedTicket && holder.isConnected && !wrapped.hidden) return;
+        // Something opened from the page itself (an artist, an album, a
+        // genre: a click inside it a moment ago, not one in the menu): the
+        // music plays on while that page is up, and Back carries on here
+        if (!wrapped.hidden && wrappedStack.at(-2) === entry && performance.now() - clickedInside < 6000 && clickedInside > clickedBeside) {
+          const carried = { zoneId: sound.zoneId, keys: sound.keys, at: sound.at, says: sound.says };
+          clearInterval(sound.watch);
+          sound = null;
+          entry.sound = carried;
+          return tjSoundAway(entry);
+        }
+        // (the page left any other way: its queue goes back)
+        endSound();
+      }, 500),
+    };
+    soundText.textContent = from.says;
+    soundRow.hidden = false;
+  };
+  const beginSound = async () => {
+    if (!zone) return wrappedToast("Pick a zone first.");
+    // Every section's songs go into the queue at once, in the sections'
+    // order, and the sections then jump between them: adding songs as the
+    // pages turn made a sound at every change
+    const said = (step) => {
+      const el = holder.querySelector(".tj-loading-step");
+      if (el) el.textContent = step;
+    };
+    holder.replaceChildren(tjLoading(`Getting your ${entry.year} ready`, "Reading what you played..."));
+    const data = await tjLoad(entry.year);
+    const c = tjCount(data.plays);
+    // (the Genres section's songs need Roon's genres: waited for a moment, left out when they take longer)
+    said("Sorting it by genre...");
+    await Promise.race([tjTagsReady(c.artists), new Promise((r) => setTimeout(r, 4000))]);
+    said(`Lining up the songs${zone.name ? ` on ${zone.name}` : ""}...`);
+    const keys = [];
+    const sections = [];
+    for (const [view] of TJ_TABS) {
+      for (let part = 0; part < (TJ_PARTS[view] || 1); part++) {
+        if (TJ_SOUND_SAME.has(`${view}:${part}`)) continue;
+        const songs = (tjSongsFor(view, part, c, entry.year) || []).slice(0, TJ_SOUND_SONGS);
+        if (!songs.length) continue;
+        keys.push(`${view}:${part}`);
+        sections.push(songs);
+      }
+    }
+    if (!sections.length) throw "Nothing played far enough to count.";
+    const has = await invoke("wrapped_jams_begin", { zoneId: zone.zoneId, sections });
+    takeSound({
+      zoneId: zone.zoneId,
+      // (a section Roon has none of the songs of keeps the song before it)
+      keys: keys.map((k, i) => (has[i] ? k : "")),
+      // (the queue starts on the first section's song)
+      at: 0,
+      says: `Playing on ${zone.name || "your zone"}`,
+    });
+  };
+  // (handed over with the music playing: it carries on in this window)
+  if (entry.sound) {
+    takeSound(entry.sound);
+    delete entry.sound;
+  }
+  // (the window says where it is, for the page in Wrapped to carry on from)
+  if (SOLO) {
+    const say = setInterval(() => {
+      if (ticket !== wrappedTicket) return clearInterval(say);
+      localStorage.setItem(TJ_WINDOW_AT, JSON.stringify({ year: entry.year, view: entry.view, part: entry.part || 0, sound: sound && { zoneId: sound.zoneId, keys: sound.keys, at: sound.at, says: sound.says } }));
+    }, 300);
+  }
+  const playFor = (view, at, c, year) => {
+    if (!sound || !c) return;
+    const index = sound.keys.indexOf(TJ_SOUND_SAME.has(`${view}:${at}`) ? `${view}:0` : `${view}:${at}`);
+    if (index < 0 || index === sound.at) return;
+    sound.at = index;
+    invoke("wrapped_jams_go", { index }).catch((err) => wrappedToast(String(err)));
+  };
+  // The page Toast & Jams opens on: the year, and the two ways through it
+  const startPage = () => {
+    const box = document.createElement("div");
+    box.className = "tj-start";
+    const title = document.createElement("h2");
+    title.textContent = "Your year in Roon";
+    const choices = document.createElement("div");
+    choices.className = "tj-choices";
+    const choice = (name, words, warn, run, big) => {
+      const button = document.createElement("button");
+      button.className = `tj-choice${big ? " big" : ""}`;
+      const b = document.createElement("strong");
+      b.textContent = name;
+      const w = document.createElement("span");
+      w.textContent = words;
+      if (big) {
+        // (the bars of a song that is playing, as beside the playing song in a queue, only bigger)
+        const bars = document.createElement("div");
+        bars.className = "tj-eq";
+        for (let i = 0; i < 7; i++) bars.append(document.createElement("i"));
+        button.append(bars);
+      }
+      button.append(b, w);
+      if (warn) {
+        const small = document.createElement("small");
+        small.textContent = warn;
+        button.append(small);
+      }
+      button.addEventListener("click", async () => {
+        try {
+          await run();
+        } catch (err) {
+          wrappedToast(String(err));
+          // (back to the choices, unless the page was left meanwhile)
+          return ticket === wrappedTicket ? show() : undefined;
+        }
+        // (left while it was getting ready: the other page stays as it is; a Full experience begun ends by its watch)
+        if (ticket !== wrappedTicket) return;
+        go("overview", 0, 1);
+      });
+      return button;
+    };
+    if (tjSoundOn()) choices.append(choice("Full experience", `The year's songs play as you go${zone?.name ? `, on ${zone.name}` : ""}.`, "May interrupt your queue", beginSound, true));
+    choices.append(
+      choice("Look through", "Just the pages, no sound.", "", async () => {
+        if (!tjYears.has(entry.year)) holder.replaceChildren(tjLoading(`Getting your ${entry.year} ready`, "Reading what you played..."));
+      }),
+    );
+    box.append(title, yearRow, choices);
+    return box;
+  };
+  const go = (toView, toPart, way) => {
+    slide = way;
+    entry.view = toView;
+    entry.part = toPart;
+    show();
+  };
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  // One section leaves and the next comes in, a short way from the side it was asked from
+  const turn = async (nodes, way, alive) => {
+    if (calm.matches || !holder.childElementCount) {
+      holder.replaceChildren(...nodes);
+      wrappedBody.scrollTop = 0;
+      return;
+    }
+    try {
+      await holder.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-way * 36}px)` }], { duration: 130, easing: "ease-in" }).finished;
+    } catch {
+      // (cut short by the next one)
+    }
+    if (!alive()) return;
+    holder.replaceChildren(...nodes);
+    wrappedBody.scrollTop = 0;
+    holder.animate([{ opacity: 0, transform: `translateX(${way * 36}px)` }, { opacity: 1, transform: "none" }], { duration: 260, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+  };
+  const show = async () => {
+    yearName(entry.year, yearText);
+    for (const tab of tabs.children) {
+      tab.classList.toggle("selected", tab.dataset.view === entry.view);
+      tab.textContent = tab.dataset.label;
+    }
+    entry.part ||= 0;
+    const { view, year, part } = entry;
+    const index = TJ_TABS.findIndex(([v]) => v === view);
+    const alive = () => ticket === wrappedTicket && entry.view === view && entry.year === year && entry.part === part;
+    const read = historyStatus.syncedAt ? `History read ${historyWhen(historyStatus.syncedAt)}` : "";
+    wrappedHeading("Toast & Jams", view === "years" ? "Every year side by side, each December to November" : `${tjSpan(year)}${year === thisYear ? ", so far" : ""}. ${read}`);
+    const starting = view === "start";
+    // (on the opening page only the expand button is left of the top row)
+    tabs.hidden = starting;
+    restart.hidden = starting;
+    top.classList.toggle("starting", starting);
+    stage.classList.toggle("starting", starting);
+    tjBackdrop(backdrop, view);
+    if (starting) {
+      // (also a queue still remembered from a visit the page lost track of, after a reload)
+      if (sound) endSound();
+      else invoke("wrapped_jams_end").catch(() => {});
+      step = { back: null, next: null };
+      const way = slide;
+      slide = 0;
+      await turn([startPage()], way, alive);
+      return;
+    }
+    // (while a section is read, the sides lead to the sections beside it)
+    step = { back: index > 0 ? () => go(TJ_TABS[index - 1][0], 99, -1) : () => go("start", 0, -1), next: index < TJ_TABS.length - 1 ? () => go(TJ_TABS[index + 1][0], 0, 1) : null };
+    back.disabled = !step.back;
+    next.disabled = !step.next;
+    let parts;
+    let counted = null;
+    try {
+      if (view === "years") {
+        if (tjSumRun) {
+          const note = wrappedNote(counting ? `Counting the years... ${counting}` : "Counting the years...");
+          note.classList.add("tj-counting");
+          holder.replaceChildren(note);
+        }
+        await yearsDone;
+        if (!alive()) return;
+        parts = tjAllYears(years, lfmYear);
+      } else {
+        // (a year not read yet takes a while: said clearly)
+        if (!tjYears.has(year)) holder.replaceChildren(tjLoading(`Getting your ${year} ready`, "Reading what you played..."));
+        const data = await tjLoad(year);
+        if (!alive()) return;
+        if (!data.plays.length) parts = [wrappedNote(`Nothing played in ${year}.`)];
+        else {
+          const c = (counted = tjCount(data.plays));
+          // (Roon's genres for the year's artists: read in the background on any section, waited for on Genres)
+          const tags = tjTagsReady(c.artists, (done, of, what) => {
+            const note = holder.querySelector(".tj-counting");
+            if (note && alive()) note.textContent = what ? "Reading Roon's genres..." : `Reading Roon's genres for your artists... ${done.toLocaleString()} of ${of.toLocaleString()}`;
+          });
+          if (view === "genres") {
+            const note = wrappedNote("Reading Roon's genres for your artists...");
+            note.classList.add("tj-counting");
+            holder.replaceChildren(note);
+            await tags;
+            if (!alive()) return;
+          }
+          parts = view === "genres" ? tjGenres(c) : view === "overview" ? tjOverview(c, year) : view === "months" ? tjMonths(c, year) : view === "days" ? tjDays(c, year) : view === "eras" ? tjEras(c, year) : view === "playlist" ? tjPlaylist(c, year) : view === "card" ? tjCards(c, year, tags) : tjTopList(c, view, year);
+        }
+      }
+    } catch (err) {
+      parts = [wrappedNote(String(err), "wrapped-note error")];
+    }
+    if (!alive()) return;
+    // A section in several parts (each a list of its own) shows one at a
+    // time, and its tab says which: "Days 2"
+    const pages = Array.isArray(parts[0]) ? parts : [parts];
+    const at = Math.min(part, pages.length - 1);
+    entry.part = at;
+    if (pages.length > 1) tabs.children[index].textContent = `${TJ_TABS[index][1]} ${at + 1}`;
+    // (back from a section's first part lands on the last part of the one before: a part number that is
+    // too high is brought down to the last)
+    if (at > 0) step.back = () => go(view, at - 1, -1);
+    if (at < pages.length - 1) step.next = () => go(view, at + 1, 1);
+    back.disabled = !step.back;
+    next.disabled = !step.next;
+    playFor(view, at, counted, year);
+    const way = slide;
+    slide = 0;
+    await turn(pages[at], way, () => ticket === wrappedTicket && entry.view === view && entry.year === year && entry.part === at);
+  };
+  for (const [view, label] of TJ_TABS) {
+    const tab = document.createElement("button");
+    tab.className = "tj-tab";
+    tab.dataset.view = view;
+    tab.dataset.label = label;
+    tab.textContent = label;
+    tab.addEventListener("click", () => {
+      if (view === entry.view && !entry.part) return;
+      const from = TJ_TABS.findIndex(([v]) => v === entry.view);
+      const to = TJ_TABS.findIndex(([v]) => v === view);
+      go(view, 0, Math.sign(to - from) || -1);
+    });
+    tabs.append(tab);
+  }
+  const top = document.createElement("div");
+  top.className = "tj-top";
+  top.append(tabs, soundRow);
+  // Top left: back to the page it opens on (which ends a Full experience, as
+  // going back to it step by step does). Not shown on that page itself
+  const restart = document.createElement("button");
+  restart.className = "tj-expand tj-restart";
+  restart.title = "Start over";
+  restart.setAttribute("aria-label", "Start over");
+  restart.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>';
+  restart.addEventListener("click", () => go("start", 0, -1));
+  top.append(restart);
+  // Inside Wrapped, the page can move to a window of its own: it opens there
+  // on the section being looked at, and the page here goes blank
+  if (!SOLO) {
+    const expand = document.createElement("button");
+    expand.className = "tj-expand";
+    expand.title = "Open in its own window";
+    expand.setAttribute("aria-label", "Open in its own window");
+    expand.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></svg>';
+    expand.addEventListener("click", async () => {
+      expand.disabled = true;
+      // (a Full experience goes with it: the music plays on, and the window takes it over)
+      const carried = sound && { zoneId: sound.zoneId, keys: sound.keys, at: sound.at, says: sound.says };
+      if (sound) {
+        clearInterval(sound.watch);
+        sound = null;
+        soundRow.hidden = true;
+      }
+      localStorage.setItem(TJ_HANDOVER, JSON.stringify({ year: entry.year, view: entry.view, part: entry.part || 0, sound: carried || null, at: Date.now() }));
+      try {
+        await invoke("open_window", { window: "toastjams" });
+      } catch (err) {
+        localStorage.removeItem(TJ_HANDOVER);
+        if (carried) takeSound(carried);
+        expand.disabled = false;
+        wrappedToast(String(err));
+      }
+    });
+    top.append(expand);
+  }
+  const stage = document.createElement("div");
+  stage.className = "tj-stage";
+  const backdrop = document.createElement("div");
+  backdrop.className = "tj-bg";
+  backdrop.setAttribute("aria-hidden", "true");
+  stage.append(back, holder, next);
+  stage.addEventListener("click", () => (clickedInside = performance.now()), true);
+  // (the backdrop lies behind the whole page, the top row too: see .tj-bg)
+  wrappedBody.append(backdrop, top, stage);
   show();
 };
 
@@ -12894,6 +16371,14 @@ function wrappedFillPhotos(rows, cards, ticket) {
 }
 
 async function openFromHistory(kind, row) {
+  // The Toast & Jams window has no pages of its own for these: they open in
+  // Roon: Wrapped, when the Wrapper is switched on
+  if (SOLO) {
+    const on = (await invokeRaw("get_settings").catch(() => null))?.wrapperEnabled;
+    if (!on) return wrappedToast("Artists and albums open in Roon: Wrapped, which is switched off.");
+    await invokeRaw("open_window", { window: "wrapper" }).catch(() => {});
+    return window.__TAURI__.event.emit("tj-open", { kind, row });
+  }
   if (kind === "artist" && row.handle) return openWrappedPage({ page: "artist", handle: row.handle });
   if (kind === "artist" && row.performerId) return openWrappedPage({ page: "artist", performerId: row.performerId });
   if (row.albumId) return openWrappedPage({ page: kind, albumId: row.albumId });
@@ -13357,7 +16842,7 @@ WRAPPED_PAGES.settings = async function () {
       const said = st.message ? ` ("${st.message}")` : "";
       lastfmRefused.textContent =
         st.using === "shared"
-          ? `Last.fm doesn't accept this key${said}, so Toasted is using its own Last.fm access instead. Nothing for you to do. A key of your own only works with a Last.fm Pro account.`
+          ? `Last.fm doesn't accept this key${said}. Toasted has had its own Last.fm key since November 30, 2026 and is using that instead, so you no longer need a key of your own. Nothing for you to do. A key of your own only works with a Last.fm Pro account.`
           : `Last.fm doesn't accept this key${said}. A key of your own only works with a Last.fm Pro account.`;
       lastfmRefused.hidden = false;
     })
@@ -14637,6 +18122,166 @@ WRAPPED_PAGES.settings = async function () {
     tagEditRow.append(pill);
   }
   cardRow(albumCard, "Add and remove tags", statusLine("\"+ Tag\" after the album's tags puts the album on one of your Roon tags, or takes it off. Shows with Roon tags on"), tagEditRow, true);
+
+  // Lost songs: the page of what the library can no longer play, on unless switched off
+  const lostCard = card("Lost Songs", "Songs your library still lists but Roon can no longer play, because the streaming service dropped them or the file is gone.");
+  const lostRow = document.createElement("div");
+  lostRow.className = "wrapped-tabs small";
+  for (const [value, label] of [
+    [false, "Off"],
+    [true, "On"],
+  ]) {
+    const pill = document.createElement("button");
+    pill.className = `wrapped-tab${lostOn() === value ? " selected" : ""}`;
+    pill.textContent = label;
+    pill.addEventListener("click", async () => {
+      if (lostOn() === value) return;
+      await save({ lostSongs: value });
+      for (const other of lostRow.children) other.classList.toggle("selected", other === pill);
+      fillWrappedSide();
+    });
+    lostRow.append(pill);
+  }
+  cardRow(lostCard, "Show the page", statusLine("Lost Songs in the menu, under Your library. Off, the page is gone; nothing in Roon changes either way"), lostRow, true);
+  // Toast & Jams: the year in review's page, on unless switched off
+  const jamsCard = card("Toast & Jams", "Your year in review, from Roon's play history. In December and January it has its own entry in the menu and the bar; the rest of the year it opens from the History page. Off, it is gone from all three; nothing is deleted. The same switch is in Toasted's Settings.");
+  const jamsRow = document.createElement("div");
+  jamsRow.className = "wrapped-tabs small";
+  for (const [value, label] of [
+    [false, "Off"],
+    [true, "On"],
+  ]) {
+    const pill = document.createElement("button");
+    pill.className = `wrapped-tab${tjOn() === value ? " selected" : ""}`;
+    pill.textContent = label;
+    pill.addEventListener("click", async () => {
+      if (tjOn() === value) return;
+      await save({ toastJams: value });
+      for (const other of jamsRow.children) other.classList.toggle("selected", other === pill);
+      jamsFold.classList.toggle("off", !value);
+      fillWrappedSide();
+      fillWrappedNav();
+      tjInvitePaint();
+    });
+    jamsRow.append(pill);
+  }
+  // The card is one line: its name, an arrow that opens its options, and
+  // the switch for all of Toast & Jams (the one Toasted's Settings has).
+  // The options fold away under it, and stay as they were left
+  const jamsFold = document.createElement("div");
+  jamsFold.className = `settings-card-fold${tjOn() ? "" : " off"}`;
+  const jamsSoundRow = document.createElement("div");
+  jamsSoundRow.className = "wrapped-tabs small";
+  for (const [value, label] of [
+    [false, "Off"],
+    [true, "On"],
+  ]) {
+    const pill = document.createElement("button");
+    pill.className = `wrapped-tab${tjSoundOn() === value ? " selected" : ""}`;
+    pill.textContent = label;
+    pill.addEventListener("click", async () => {
+      if (tjSoundOn() === value) return;
+      await save({ toastJamsSound: value });
+      for (const other of jamsSoundRow.children) other.classList.toggle("selected", other === pill);
+    });
+    jamsSoundRow.append(pill);
+  }
+  const jamsColorsRow = document.createElement("div");
+  jamsColorsRow.className = "wrapped-tabs small";
+  for (const [value, label] of [
+    [false, "Off"],
+    [true, "On"],
+  ]) {
+    const pill = document.createElement("button");
+    pill.className = `wrapped-tab${tjColorsOn() === value ? " selected" : ""}`;
+    pill.textContent = label;
+    pill.addEventListener("click", async () => {
+      if (tjColorsOn() === value) return;
+      await save({ toastJamsColors: value });
+      for (const other of jamsColorsRow.children) other.classList.toggle("selected", other === pill);
+    });
+    jamsColorsRow.append(pill);
+  }
+  cardRow(jamsCard, "Album colors", statusLine("While Toast & Jams is open it takes its colors from the playing album, also when the app is on other colors, and gives them back when you leave. Off, it stays in the app's colors"), jamsColorsRow, true);
+  const jamsBackRow = document.createElement("div");
+  jamsBackRow.className = "wrapped-tabs small";
+  for (const [value, label] of [
+    [false, "Off"],
+    [true, "On"],
+  ]) {
+    const pill = document.createElement("button");
+    pill.className = `wrapped-tab${tjBackdropsOn() === value ? " selected" : ""}`;
+    pill.textContent = label;
+    pill.addEventListener("click", async () => {
+      if (tjBackdropsOn() === value) return;
+      await save({ toastJamsBackdrops: value });
+      for (const other of jamsBackRow.children) other.classList.toggle("selected", other === pill);
+    });
+    jamsBackRow.append(pill);
+  }
+  const jamsInviteRow = document.createElement("div");
+  jamsInviteRow.className = "wrapped-tabs small";
+  for (const [value, label] of [
+    [false, "Off"],
+    [true, "On"],
+  ]) {
+    const pill = document.createElement("button");
+    pill.className = `wrapped-tab${tjInviteOn() === value ? " selected" : ""}`;
+    pill.textContent = label;
+    pill.addEventListener("click", async () => {
+      if (tjInviteOn() === value) return;
+      await save({ toastJamsInvite: value });
+      for (const other of jamsInviteRow.children) other.classList.toggle("selected", other === pill);
+      tjInvitePaint();
+    });
+    jamsInviteRow.append(pill);
+  }
+  cardRow(jamsCard, "Corner toaster", statusLine("In December and January a small toaster sits at the bottom right of Wrapped's pages with the year on its toast, and a click on it invites you to Toast & Jams. It goes away once you open Toast & Jams or close it with its X. Put off with Later, it comes back once a day for the next three days. Off, it never shows"), jamsInviteRow, true);
+  cardRow(jamsCard, "Moving backgrounds", statusLine("Something moves slowly behind each page of Toast & Jams, a different thing on every page. Off, the pages have no background"), jamsBackRow, true);
+  cardRow(jamsCard, "Full experience", statusLine("Offers to play the year's songs while you go through the pages. It takes over the zone's queue and puts it back afterwards. Off, the pages are only looked through"), jamsSoundRow, true);
+  const jamsFadeRow = document.createElement("div");
+  jamsFadeRow.className = "wrapped-tabs small";
+  for (const [value, label] of [
+    [false, "Off"],
+    [true, "On"],
+  ]) {
+    const pill = document.createElement("button");
+    pill.className = `wrapped-tab${(wrappedSettings.toastJamsFade !== false) === value ? " selected" : ""}`;
+    pill.textContent = label;
+    pill.addEventListener("click", async () => {
+      if ((wrappedSettings.toastJamsFade !== false) === value) return;
+      await save({ toastJamsFade: value });
+      for (const other of jamsFadeRow.children) other.classList.toggle("selected", other === pill);
+    });
+    jamsFadeRow.append(pill);
+  }
+  cardRow(jamsCard, "Fade songs", statusLine("The Full experience fades the music out and back in when it changes song, so it doesn't start with a jolt. It moves the zone's volume for a moment and puts it back. Off, the change is a plain mute"), jamsFadeRow, true);
+  jamsFold.append(...[...jamsCard.children].filter((c) => c.classList.contains("settings-card-row")));
+  const jamsOpen = document.createElement("button");
+  jamsOpen.className = "settings-card-toggle";
+  jamsOpen.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+  const jamsShow = (open) => {
+    jamsFold.hidden = !open;
+    jamsCard.classList.toggle("open", open);
+    jamsOpen.title = open ? "Hide the options" : "Show the options";
+    jamsOpen.setAttribute("aria-label", jamsOpen.title);
+    jamsOpen.setAttribute("aria-expanded", String(open));
+  };
+  jamsShow(localStorage.getItem("tj-settings-open") === "1");
+  const jamsFlip = () => {
+    const open = jamsFold.hidden;
+    localStorage.setItem("tj-settings-open", open ? "1" : "0");
+    jamsShow(open);
+  };
+  jamsOpen.addEventListener("click", jamsFlip);
+  // (the card's name opens it too)
+  jamsCard.head.querySelector(".settings-card-title").classList.add("folds");
+  jamsCard.head.querySelector(".settings-card-title").addEventListener("click", jamsFlip);
+  const jamsEnd = document.createElement("div");
+  jamsEnd.className = "settings-card-end";
+  jamsEnd.append(jamsOpen, jamsRow);
+  jamsCard.head.append(jamsEnd);
+  jamsCard.append(jamsFold);
 
   // Playlists: only the profile in use's own (off unless switched on)
   const ownListsCard = card("Playlists", "Which of Roon's playlists Wrapped shows.");
@@ -17174,7 +20819,9 @@ function fillWrappedNav() {
   const items = [{ page: "home", label: "Home", icon: "home" }];
   if (wrappedSettings?.discovery !== false) items.push({ page: "discover", label: "Discover", icon: "discover" });
   items.push(tier2Ready() ? { page: "deepdive", label: "Deep Dive", icon: "deepdive" } : { page: "radio", label: "Radio", icon: "radio" });
-  items.push({ page: "playlists", label: "Playlists", icon: "playlists" }, { page: "history", label: "History", icon: "history" }, { page: "settings", label: "Settings", icon: "settings" });
+  items.push({ page: "playlists", label: "Playlists", icon: "playlists" }, { page: "history", label: "History", icon: "history" });
+  if (tjInMenus()) items.push({ page: "toastjams", label: "Toast & Jams", icon: "toastjams" });
+  items.push({ page: "settings", label: "Settings", icon: "settings" });
   const current = wrappedStack.at(-1)?.page;
   wrappedNav.replaceChildren();
   for (const item of items) {
@@ -18167,4 +21814,131 @@ function applyDefaultMenu() {
     if (!wrapped.hidden) setWrappedOpen(false);
     if (!wrappedSide.hidden) setWrappedSide(false);
   }
+}
+
+// The Toast & Jams window's top bar: a small player on the left (cover, song,
+// previous, play or pause, next, the zone), the window's own buttons on the
+// right, and the rest of it moves the window
+function tjMiniPlayer() {
+  const head = document.querySelector(".wrapped-head");
+  head.setAttribute("data-tauri-drag-region", "deep");
+  const icon = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const mini = document.createElement("div");
+  mini.className = "tj-mini";
+  const art = document.createElement("div");
+  art.className = "tj-mini-art";
+  const text = document.createElement("div");
+  text.className = "tj-mini-text";
+  const title = document.createElement("div");
+  title.className = "tj-mini-title";
+  const artist = document.createElement("div");
+  artist.className = "tj-mini-artist";
+  text.append(title, artist);
+  const button = (label, html, action) => {
+    const b = document.createElement("button");
+    b.className = "tj-mini-btn";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    b.innerHTML = html;
+    b.addEventListener("click", action);
+    return b;
+  };
+  let now = null; // the zone the player is on
+  let all = [];
+  const control = (action) => {
+    if (now) invokeRaw("roon_control", { zoneId: now.zoneId, action }).catch((err) => wrappedToast(`Roon didn't take that: ${err}`));
+  };
+  const previous = button("Previous", icon('<polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/>'), () => control("previous"));
+  const PLAY = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>';
+  const PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg>';
+  // (play or pause outright, as the big player does: a stopped zone starts with Play)
+  const play = button("Play", PLAY, () => now && control(now.state === "playing" ? "pause" : now.canPlay ? "play" : "playpause"));
+  play.classList.add("play");
+  const next = button("Next", icon('<polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/>'), () => control("next"));
+  const zoneButton = document.createElement("button");
+  zoneButton.className = "tj-mini-zone";
+  zoneButton.title = "Where it plays";
+  const zoneText = document.createElement("span");
+  zoneButton.innerHTML = icon('<rect width="16" height="20" x="4" y="2" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M12 6h.01"/>');
+  zoneButton.append(zoneText);
+  zoneButton.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (wrapped.querySelector(".tj-zone-menu")) return closePlayMenu();
+    closePlayMenu();
+    if (!all.length) return;
+    const menu = document.createElement("div");
+    menu.className = "wrapped-popmenu tj-year-menu tj-zone-menu";
+    for (const z of all) {
+      const item = document.createElement("button");
+      item.className = `tj-year-item${z.zoneId === now?.zoneId ? " selected" : ""}`;
+      item.textContent = z.name;
+      item.addEventListener("click", () => {
+        closePlayMenu();
+        if (z.zoneId !== now?.zoneId) invokeRaw("roon_select_zone", { zoneId: z.zoneId }).catch((err) => wrappedToast(String(err)));
+      });
+      menu.append(item);
+    }
+    wrapped.append(menu);
+    const a = zoneButton.getBoundingClientRect();
+    const w = wrapped.getBoundingClientRect();
+    menu.style.left = `${a.left - w.left}px`;
+    menu.style.top = `${a.bottom - w.top + 4}px`;
+    menu.style.maxHeight = `${Math.max(120, w.height - (a.bottom - w.top) - 16)}px`;
+  });
+  mini.append(art, text, previous, play, next, zoneButton);
+  const room = document.createElement("div");
+  room.className = "tj-mini-room";
+  room.setAttribute("data-tauri-drag-region", "deep");
+  head.prepend(mini, room);
+  // (the window's buttons, from the title bar this window doesn't show)
+  const close = $("#win-close");
+  close.title = "Close";
+  head.append($("#win-min"), $("#win-max"), close);
+  let shown = null;
+  const paint = (payload) => {
+    all = payload.zones || [];
+    now = all.find((z) => z.zoneId === payload.selectedZoneId) ?? null;
+    const np = now?.nowPlaying;
+    title.textContent = np ? np.title : now ? "Nothing playing" : "No zone";
+    artist.textContent = np?.artist || "";
+    artist.hidden = !np?.artist;
+    text.title = np ? [np.title, np.artist, np.album].filter(Boolean).join("\n") : "";
+    const key = np?.imageKey ?? null;
+    if (key !== shown) {
+      shown = key;
+      art.replaceChildren();
+      if (key) {
+        const img = document.createElement("img");
+        img.alt = "";
+        img.src = `${convertFileSrc(key, "roonimg")}?width=96&height=96`;
+        art.append(img);
+      }
+    }
+    const playing = now?.state === "playing";
+    play.innerHTML = playing ? PAUSE : PLAY;
+    play.title = playing ? "Pause" : "Play";
+    for (const b of [previous, play, next]) b.disabled = !now;
+    zoneText.textContent = now ? now.name : "No zone";
+  };
+  invokeRaw("roon_zones").then(paint).catch(() => {});
+  listen("roon-zones", (event) => paint(event.payload));
+}
+
+// The standalone Toast & Jams window: only that page, over the whole window
+if (SOLO) {
+  document.body.classList.add("solo");
+  document.title = "Toast & Jams";
+  tjMiniPlayer();
+  (async () => {
+    wrappedSettings ??= await invoke("wrapped_settings_get").catch(() => null);
+    // (handed over from Wrapped a moment ago: the same year and section)
+    let from = null;
+    try {
+      from = JSON.parse(localStorage.getItem(TJ_HANDOVER) || "null");
+    } catch {}
+    localStorage.removeItem(TJ_HANDOVER);
+    const fresh = from && Date.now() - from.at < 60000;
+    wrappedStack = [fresh ? { page: "toastjams", year: from.year, view: from.view, part: from.part, sound: from.sound || undefined } : { page: "toastjams" }];
+    setWrappedOpen(true);
+  })();
 }

@@ -155,6 +155,8 @@ enum Holds {
 
 #[derive(Default)]
 struct Run {
+    /// Toast & Jams' full experience has a zone taking part for itself; nothing is done meanwhile.
+    standing_by: bool,
     config: Config,
     leader: Option<String>,
     /// The leader's song and how many come after it, as last seen.
@@ -298,6 +300,21 @@ pub fn start(app: &AppHandle) {
                 println!("[livequeue] on, {} zone(s) taking part", config.zones.len());
                 run.config = config;
                 run.dirty = Some(Instant::now());
+            }
+            // Toast & Jams' full experience has a zone taking part for itself: its songs are not that
+            // zone's queue, so nothing is copied or taken over until the zone has its own queue back.
+            // (What is known of the zones is kept, so the zone is found afterwards as it was left.)
+            if crate::wrapped::jams_busy_zone().is_some_and(|zone| run.config.zones.contains_key(&zone)) {
+                if !run.standing_by {
+                    run.standing_by = true;
+                    println!("[livequeue] standing by: Toast & Jams is playing on a zone taking part");
+                }
+                tell(&app, Status { state: "waiting", note: "Standing by while Toast & Jams plays".into(), ..Default::default() });
+                continue;
+            }
+            if run.standing_by {
+                run.standing_by = false;
+                println!("[livequeue] Toast & Jams is done; carrying on");
             }
             // (the silent track: looked for as soon as the living queue is on and the link is up)
             ask_setup(&app, &mut run);

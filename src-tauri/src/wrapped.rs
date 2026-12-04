@@ -286,6 +286,29 @@ pub struct WrappedSettings {
     pub live_albums: bool,
     /// The user's Roon tags on the songs of an album page; on by default.
     pub track_tags: bool,
+    /// The Toast & Jams page (the year in review, under History in the
+    /// menu); on by default.
+    pub toast_jams: bool,
+    /// Toast & Jams' "Full experience" (the year's songs played while its
+    /// pages are looked through); on by default. Off, the page is only
+    /// looked through.
+    pub toast_jams_sound: bool,
+    /// Toast & Jams takes its colors from the playing album while it is open,
+    /// also when the app is on other colors; on by default.
+    pub toast_jams_colors: bool,
+    /// The Full experience fades the music out and back in when it changes
+    /// song (it moves the zone's volume for a moment); on by default. Off,
+    /// the change is a plain mute.
+    pub toast_jams_fade: bool,
+    /// Toast & Jams' moving backgrounds, a different one behind each page; on by default. Off, the
+    /// pages have no background.
+    pub toast_jams_backdrops: bool,
+    /// The corner toaster: Toast & Jams' invitation on Wrapped's pages in December and January (a small
+    /// toaster with the year's toast, which opens a plate with Dig in / Later); on by default.
+    pub toast_jams_invite: bool,
+    /// The Lost songs page (what the library still lists but can no longer play, in the menu under Your
+    /// library); on by default.
+    pub lost_songs: bool,
     /// Playlists pinned to the top of the side menu and of the Playlists page, in the order the user
     /// dragged them into: Roon's durable playlist ids (hex), or "name:<name>" for one without an id.
     /// The profile in use's own: as `load` gives it, this is `pinned_by_profile`'s list for it.
@@ -376,6 +399,13 @@ impl Default for WrappedSettings {
             side_menu: "roon".into(),
             live_albums: false,
             track_tags: true,
+            toast_jams: true,
+            toast_jams_sound: true,
+            toast_jams_colors: true,
+            toast_jams_fade: true,
+            toast_jams_backdrops: true,
+            toast_jams_invite: true,
+            lost_songs: true,
             pinned_playlists: Vec::new(),
             pinned_by_profile: HashMap::new(),
             pinned_tags: Vec::new(),
@@ -594,6 +624,13 @@ pub fn wrapped_settings_update(app: AppHandle, changes: serde_json::Value, share
     crate::discover::set_enabled(next.discovery);
     if next.lastfm_user != current.lastfm_user {
         crate::scrobbles::user_changed(&app);
+    }
+    // (Toast & Jams switched: its tray entry follows, and its window closes with it)
+    if next.toast_jams != current.toast_jams {
+        crate::tray::sync_jams(&app, next.toast_jams);
+        if !next.toast_jams {
+            crate::close_jams(&app);
+        }
     }
     // (Toasted's Settings window shows Wrapped Discovery too)
     let _ = app.emit("wrapped-settings-changed", &next);
@@ -1366,8 +1403,8 @@ pub fn wrapped_library_favorite(app: AppHandle, track_id: u64, favorite: bool) {
 }
 
 /// The most played artists, albums or tracks over the last `days` (all of
-/// the copy when None). A play counts when at least half of the track was
-/// heard (or when Roon didn't say how much).
+/// the copy when None). A play counts as `counted` has it: at least 60% of
+/// the song heard, pieces of one listen put together.
 #[tauri::command]
 pub fn wrapped_history_top(app: AppHandle, what: String, days: Option<u32>, limit: Option<usize>) -> Vec<TopRow> {
     let wrapped = app.state::<Wrapped>();
@@ -1375,11 +1412,12 @@ pub fn wrapped_history_top(app: AppHandle, what: String, days: Option<u32>, limi
     let store = wrapped.store.lock().unwrap();
     let since = days.map(|d| now_ms() - d as i64 * 86_400_000);
     let mut rows: HashMap<String, TopRow> = HashMap::new();
-    for p in &store.plays {
+    let listens = counted(&store.plays);
+    for (p, listen) in store.plays.iter().zip(listens) {
         if since.is_some_and(|at| p.played_at < at) {
             break; // newest first: the rest is older
         }
-        if !counts(p) {
+        if !listen {
             continue;
         }
         let (key, name) = match what.as_str() {
@@ -1442,6 +1480,832 @@ pub fn wrapped_history_top(app: AppHandle, what: String, days: Option<u32>, limi
     rows
 }
 
+// ----- Toast & Jams: the plays of a stretch of time, for the year in review -----
+
+/// A scrobble with no play of Roon's this close to it is listening Roon
+/// has no record of: from before its history, from a hole in it, or from
+/// another player.
+const LASTFM_APART_MS: i64 = 30 * 60_000;
+
+/// One play sent to Last.fm twice (two scrobblers running side by side)
+/// shows as the same song again within this time, often spelled a little
+/// differently ("Ghosts" and "Ghosts (Album Version)").
+const LASTFM_TWICE_MS: i64 = 2 * 60_000;
+
+/// The Last.fm scrobbles Roon's history has nothing for (see
+/// `LASTFM_APART_MS`), so they fill it in without counting anything twice.
+/// By time, not by name: what Roon scrobbled itself can be spelled another
+/// way on Last.fm. A scrobble that repeats the one before it
+/// (`LASTFM_TWICE_MS`) is left out. Oldest first.
+fn lastfm_only<'a>(plays: &[Play], scrobbles: &'a [crate::scrobbles::Scrobble]) -> Vec<&'a crate::scrobbles::Scrobble> {
+    let mut times: Vec<i64> = plays.iter().map(|p| p.played_at).collect();
+    times.sort_unstable();
+    let mut only: Vec<&crate::scrobbles::Scrobble> = scrobbles
+        .iter()
+        .filter(|s| {
+            let at = times.partition_point(|t| *t < s.at - LASTFM_APART_MS);
+            !times.get(at).is_some_and(|t| *t <= s.at + LASTFM_APART_MS)
+        })
+        .collect();
+    only.sort_by_key(|s| s.at);
+    let twice = |a: &crate::scrobbles::Scrobble, b: &crate::scrobbles::Scrobble| {
+        let (ta, tb) = (a.title.to_lowercase(), b.title.to_lowercase());
+        a.artist.eq_ignore_ascii_case(&b.artist) && (ta.starts_with(&tb) || tb.starts_with(&ta))
+    };
+    let mut kept: Vec<&crate::scrobbles::Scrobble> = Vec::with_capacity(only.len());
+    for s in only {
+        let again = kept.iter().rev().take_while(|k| s.at - k.at <= LASTFM_TWICE_MS).any(|k| twice(k, s));
+        if !again {
+            kept.push(s);
+        }
+    }
+    kept
+}
+
+/// How many plays each stretch between two of `bounds` (Unix ms, rising)
+/// holds: Roon's own, and the ones filled in from Last.fm. For the years to
+/// choose from, with their L.FM marks.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YearMark {
+    pub roon: usize,
+    pub lastfm: usize,
+}
+
+#[tauri::command]
+pub fn wrapped_year_marks(app: AppHandle, bounds: Vec<i64>) -> Vec<YearMark> {
+    let wrapped = app.state::<Wrapped>();
+    wrapped.ensure_loaded(&app);
+    let store = wrapped.store.lock().unwrap();
+    let mut marks: Vec<YearMark> = bounds.windows(2).map(|_| YearMark { roon: 0, lastfm: 0 }).collect();
+    let slot = |at: i64| bounds.partition_point(|b| *b <= at).checked_sub(1).filter(|i| *i < bounds.len().saturating_sub(1));
+    for p in &store.plays {
+        if let Some(i) = slot(p.played_at) {
+            marks[i].roon += 1;
+        }
+    }
+    crate::scrobbles::with(&app, |scrobbles| {
+        for s in lastfm_only(&store.plays, &scrobbles.plays) {
+            if let Some(i) = slot(s.at) {
+                marks[i].lastfm += 1;
+            }
+        }
+    });
+    marks
+}
+
+/// A play as the Toast & Jams page counts it: the play, with what the
+/// library copy knows of its album (release year, where it comes from) and
+/// when its artist and its song were first heard at all.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YearPlay {
+    pub at: i64,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub album_id: Option<u64>,
+    pub performer_id: Option<u64>,
+    pub image_key: Option<String>,
+    /// Seconds heard: what Roon logged; for a play Roon gave no time for and
+    /// for a Last.fm scrobble, the song's length when it is known.
+    pub seconds: Option<i32>,
+    /// Counts as a listen (`counted`); a scrobble always does.
+    pub counts: bool,
+    /// From Last.fm, where Roon's history has nothing (`lastfm_only`).
+    pub scrobble: bool,
+    /// The album's release year and source ("local", "qobuz", "tidal", ...),
+    /// when the album or the song is in the library copy.
+    pub year: Option<u32>,
+    pub source: Option<String>,
+    /// The first play ever of this artist and of this song (Unix ms), over
+    /// Roon's history and the scrobbles before it.
+    pub artist_first: i64,
+    pub song_first: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YearPlays {
+    /// Oldest first.
+    pub plays: Vec<YearPlay>,
+    /// The oldest play known at all (Unix ms; 0 for none): where the years
+    /// to choose from start.
+    pub oldest: i64,
+}
+
+/// The user's plays of an artist over everything known (Roon's history and
+/// the scrobbles from before it), beside the artist's listeners and plays on
+/// Last.fm: Toast & Jams says how many times the average listener's plays
+/// that is. Last.fm has these only for all time, so all time is compared
+/// with all time.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistStanding {
+    pub mine: usize,
+    pub listeners: u64,
+    pub plays: u64,
+}
+
+#[tauri::command]
+pub async fn wrapped_artist_standing(app: AppHandle, name: String) -> Result<ArtistStanding, String> {
+    let key = crate::lastfm::key(&app);
+    if key.is_empty() {
+        return Err("Last.fm isn't in use.".into());
+    }
+    let mine = {
+        let wrapped = app.state::<Wrapped>();
+        wrapped.ensure_loaded(&app);
+        let store = wrapped.store.lock().unwrap();
+        let wanted = name.to_lowercase();
+        let roon = store.plays.iter().zip(counted(&store.plays)).filter(|(p, listen)| *listen && p.artist.to_lowercase() == wanted).count();
+        let before = crate::scrobbles::with(&app, |scrobbles| lastfm_only(&store.plays, &scrobbles.plays).iter().filter(|s| s.artist.to_lowercase() == wanted).count());
+        roon + before
+    };
+    let client = crate::tags::client()?;
+    let body = crate::lastfm::get(&client, &key, &[("method", "artist.getinfo"), ("artist", name.as_str()), ("autocorrect", "1")]).await?;
+    if let Some(message) = body["message"].as_str().filter(|_| body["error"].is_number()) {
+        return Err(message.to_string());
+    }
+    let number = |field: &str| body["artist"]["stats"][field].as_str().and_then(|n| n.parse::<u64>().ok()).or_else(|| body["artist"]["stats"][field].as_u64()).unwrap_or(0);
+    Ok(ArtistStanding { mine, listeners: number("listeners"), plays: number("playcount") })
+}
+
+/// The plays from `from` up to (not including) `to`, Unix ms, oldest first.
+/// The page does the counting, since days, months and hours are the
+/// user's own clock's.
+#[tauri::command]
+pub fn wrapped_year_plays(app: AppHandle, from: i64, to: i64) -> YearPlays {
+    let wrapped = app.state::<Wrapped>();
+    wrapped.ensure_loaded(&app);
+    let copy = app.state::<LibraryCopy>();
+    let albums = copy.albums(&app);
+    let tracks = copy.tracks(&app);
+    let album_by_id: HashMap<u64, &LibraryAlbum> = albums.iter().filter_map(|a| a.album_id.map(|id| (id, a))).collect();
+    let name_key = |artist: &str, album: &str| (artist.to_lowercase(), album.to_lowercase());
+    let album_by_name: HashMap<(String, String), &LibraryAlbum> = albums.iter().map(|a| (name_key(&a.artist, &a.title), a)).collect();
+    let track_by_id: HashMap<u64, &LibraryTrack> = tracks.iter().filter_map(|t| t.track_id.map(|id| (id, t))).collect();
+    let song_key = |artist: &str, title: &str| (artist.to_lowercase(), title.to_lowercase());
+    let track_by_name: HashMap<(String, String), &LibraryTrack> = tracks.iter().map(|t| (song_key(&t.artist, &t.title), t)).collect();
+
+    let store = wrapped.store.lock().unwrap();
+    let listens = counted(&store.plays);
+    crate::scrobbles::with(&app, |scrobbles| {
+        let before = lastfm_only(&store.plays, &scrobbles.plays);
+        let mut artist_first: HashMap<String, i64> = HashMap::new();
+        let mut song_first: HashMap<(String, String), i64> = HashMap::new();
+        let mut oldest = i64::MAX;
+        let mut note = |artist: &str, title: &str, at: i64| {
+            let first = artist_first.entry(artist.to_lowercase()).or_insert(at);
+            *first = (*first).min(at);
+            let first = song_first.entry(song_key(artist, title)).or_insert(at);
+            *first = (*first).min(at);
+            oldest = oldest.min(at);
+        };
+        for p in &store.plays {
+            note(&p.artist, &p.title, p.played_at);
+        }
+        // (every scrobble says when something was first heard, the ones Roon has too)
+        for s in &scrobbles.plays {
+            note(&s.artist, &s.title, s.at);
+        }
+        let firsts = |artist: &str, title: &str, at: i64| {
+            (artist_first.get(&artist.to_lowercase()).copied().unwrap_or(at), song_first.get(&song_key(artist, title)).copied().unwrap_or(at))
+        };
+        let mut plays: Vec<YearPlay> = Vec::new();
+        for (p, listen) in store.plays.iter().zip(listens.iter().copied()).filter(|(p, _)| p.played_at >= from && p.played_at < to) {
+            let album = p.album_id.and_then(|id| album_by_id.get(&id)).or_else(|| album_by_name.get(&name_key(&p.artist, &p.album))).copied();
+            let track = p.track_id.and_then(|id| track_by_id.get(&id)).or_else(|| track_by_name.get(&song_key(&p.artist, &p.title))).copied();
+            let length = p.length_seconds.or(track.and_then(|t| t.length_seconds));
+            let (artist_first, song_first) = firsts(&p.artist, &p.title, p.played_at);
+            plays.push(YearPlay {
+                at: p.played_at,
+                title: p.title.clone(),
+                artist: p.artist.clone(),
+                album: p.album.clone(),
+                album_id: p.album_id.or(album.and_then(|a| a.album_id)),
+                performer_id: p.performer_id,
+                image_key: p.image_key.clone(),
+                seconds: p.seconds_played.or(length),
+                counts: listen,
+                scrobble: false,
+                year: album.and_then(|a| a.year).or(track.and_then(|t| t.year)),
+                source: album.map(|a| a.source.clone()).or(track.map(|t| t.source.clone())),
+                artist_first,
+                song_first,
+            });
+        }
+        for s in before.iter().filter(|s| s.at >= from && s.at < to) {
+            let album = album_by_name.get(&name_key(&s.artist, &s.album)).copied();
+            let track = track_by_name.get(&song_key(&s.artist, &s.title)).copied();
+            let (artist_first, song_first) = firsts(&s.artist, &s.title, s.at);
+            plays.push(YearPlay {
+                at: s.at,
+                title: s.title.clone(),
+                artist: s.artist.clone(),
+                album: s.album.clone(),
+                album_id: album.and_then(|a| a.album_id),
+                performer_id: album.and_then(|a| a.performer_id),
+                image_key: album.and_then(|a| a.image_key.clone()),
+                seconds: track.and_then(|t| t.length_seconds),
+                counts: true,
+                scrobble: true,
+                year: album.and_then(|a| a.year).or(track.and_then(|t| t.year)),
+                source: None,
+                artist_first,
+                song_first,
+            });
+        }
+        plays.sort_by_key(|p| p.at);
+        YearPlays { plays, oldest: if oldest == i64::MAX { 0 } else { oldest } }
+    })
+}
+
+/// A song for a year's playlist, as the page names it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YearSong {
+    pub title: String,
+    pub artist: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YearPlaylist {
+    pub handle: String,
+    pub name: String,
+    /// How many of the songs went in.
+    pub made: usize,
+    /// The ones Roon no longer has ("Artist - Title"), in the order asked.
+    pub missing: Vec<String>,
+}
+
+/// The songs' Roon handles, in the order given, and the ones Roon no longer
+/// has ("Artist - Title"). A song is found by the track its plays name (the
+/// latest first), else by name in the library copy.
+/// Each song's handle in Roon, or none for one Roon no longer has.
+async fn year_song_lookup(app: &AppHandle, client: &roon_library::LibraryClient, songs: &[YearSong]) -> Vec<Option<String>> {
+    let key = |artist: &str, title: &str| (artist.to_lowercase(), title.to_lowercase());
+    // (every track id a song may go by: its plays' newest first, then the library copy's)
+    let ids: Vec<Vec<u64>> = {
+        let wrapped = app.state::<Wrapped>();
+        wrapped.ensure_loaded(app);
+        let tracks = app.state::<LibraryCopy>().tracks(app);
+        let store = wrapped.store.lock().unwrap();
+        let mut by_song: HashMap<(String, String), Vec<u64>> = HashMap::new();
+        for p in store.plays.iter().rev() {
+            if let Some(id) = p.track_id {
+                let list = by_song.entry(key(&p.artist, &p.title)).or_default();
+                if !list.contains(&id) {
+                    list.push(id);
+                }
+            }
+        }
+        for t in tracks.iter().filter(|t| !t.unavailable) {
+            if let Some(id) = t.track_id {
+                let list = by_song.entry(key(&t.artist, &t.title)).or_default();
+                if !list.contains(&id) {
+                    list.push(id);
+                }
+            }
+        }
+        songs.iter().map(|s| by_song.get(&key(&s.artist, &s.title)).cloned().unwrap_or_default()).collect()
+    };
+    let mut found: Vec<Option<String>> = Vec::new();
+    for ids in &ids {
+        let mut handle = None;
+        // (a song played from several albums has several ids: the first few Roon still has will do)
+        for id in ids.iter().take(4) {
+            if let Ok(h) = client.track_by_id(*id).await {
+                handle = Some(h);
+                break;
+            }
+        }
+        found.push(handle);
+    }
+    found
+}
+
+async fn year_song_handles(app: &AppHandle, client: &roon_library::LibraryClient, songs: &[YearSong]) -> (Vec<String>, Vec<String>) {
+    let mut handles: Vec<String> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    for (song, found) in songs.iter().zip(year_song_lookup(app, client, songs).await) {
+        match found {
+            Some(handle) => handles.push(handle),
+            None => missing.push(format!("{} - {}", song.artist, song.title)),
+        }
+    }
+    (handles, missing)
+}
+
+/// Saves a Toast & Jams card as a PNG where the user says (the Windows save
+/// dialog, starting in Pictures). `data` is the picture in base64. Gives the
+/// path it was saved to, or nothing when the dialog was closed.
+#[tauri::command]
+pub async fn wrapped_card_save(app: AppHandle, name: String, data: String) -> Result<Option<String>, String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|e| format!("The picture didn't come through: {e}"))?;
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("Save the card").add_filter("PNG picture", &["png"]).set_file_name(format!("{name}.png"));
+    if let Ok(dir) = app.path().picture_dir() {
+        dialog = dialog.set_directory(dir);
+    }
+    let Some(file) = dialog.save_file().await else {
+        return Ok(None);
+    };
+    let path = file.path().to_path_buf();
+    fs::write(&path, bytes).map_err(|e| format!("Couldn't save the picture: {e}"))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// A Roon playlist of a year's top songs, in the order given. A song is
+/// found by the track its plays name (the latest first), else by name in the
+/// library copy; one Roon no longer has is left out and named in `missing`.
+#[tauri::command]
+pub async fn wrapped_year_playlist(app: AppHandle, name: String, description: String, songs: Vec<YearSong>) -> Result<YearPlaylist, String> {
+    let client = app.state::<Library>().client().ok_or("Not connected to the Roon Core's library yet.")?;
+    let (handles, missing) = year_song_handles(&app, &client, &songs).await;
+    if handles.is_empty() {
+        return Err("Roon no longer has any of these songs.".into());
+    }
+    let card = client.create_playlist_described(name.trim(), description.trim(), &handles).await.map_err(|e| format!("Roon didn't save the playlist: {e}"))?;
+    println!("[wrapped] year playlist \"{}\": {} songs in, {} not found", card.name, handles.len(), missing.len());
+    Ok(YearPlaylist { handle: card.handle, name: card.name, made: handles.len(), missing })
+}
+
+// ----- Toast & Jams' "Full experience": the year's songs played while its
+// pages are looked through. Roon can't play beside a queue, so the zone's
+// queue is remembered when it starts, replaced by each page's songs, and put
+// back (at the song and the second it was at) when it ends -----
+
+struct JamsQueue {
+    zone_id: String,
+    /// The song that was playing and the ones after it.
+    handles: Vec<String>,
+    second: f64,
+    playing: bool,
+    /// Stopped (not paused) before: it goes back to stopped, at the start of
+    /// its first song.
+    stopped: bool,
+}
+
+static JAMS_QUEUE: Mutex<Option<JamsQueue>> = Mutex::new(None);
+/// The zone whose queue is being put back, and until when it is left alone
+/// after that (the zone settles for a moment once its queue is back).
+static JAMS_SETTLING: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+
+/// The zone the full experience has for itself right now, from its first
+/// song until its own queue is back and has settled. The living queue stands
+/// by for it: these songs are not the zone's queue, and are not to be copied
+/// to the other zones or the playlist.
+pub fn jams_busy_zone() -> Option<String> {
+    if let Some(saved) = JAMS_QUEUE.lock().unwrap().as_ref() {
+        return Some(saved.zone_id.clone());
+    }
+    JAMS_SETTLING.lock().unwrap().as_ref().filter(|(_, until)| std::time::Instant::now() < *until).map(|(zone, _)| zone.clone())
+}
+/// One at a time: a full experience beginning and one ending. Without it an
+/// end that comes while a beginning is still looking its songs up finds
+/// nothing to put back, and the beginning then takes the queue with nobody
+/// left to end it (the Toast & Jams window closed just after Full experience
+/// was clicked).
+static JAMS_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Whether a full experience has a queue to put back.
+pub fn jams_running() -> bool {
+    JAMS_QUEUE.lock().unwrap().is_some()
+}
+
+/// Counts the pages' songs sent, so a seek for one doesn't land on the next.
+static JAMS_TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The outputs muted for a change of song, to be unmuted once the new one
+/// is at its second.
+static JAMS_MUTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Set when the page in Wrapped takes over a Full experience from the Toast
+/// & Jams window as that window closes (lib.rs ends it otherwise).
+pub(crate) static JAMS_KEPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The page in Wrapped keeps the Full experience of the window that just
+/// closed. Answers whether there is one (a queue remembered).
+#[tauri::command]
+pub fn wrapped_jams_keep() -> bool {
+    let running = JAMS_QUEUE.lock().unwrap().is_some();
+    if running {
+        JAMS_KEPT.store(true, Ordering::SeqCst);
+    }
+    running
+}
+
+/// The outputs a fade has turned down: the output, the volume it comes back
+/// to and the volume the fade goes down to. Kept until a fade back in has
+/// finished, so a change of song in the middle of one still knows where the
+/// volume belongs.
+static JAMS_FADED: Mutex<Vec<(String, f64, f64)>> = Mutex::new(Vec::new());
+
+/// When the last fade back in sent its last step. Roon takes the steps one
+/// after the other, up to half a second each, so for some seconds after that
+/// the volume it tells of is still on its way up: a change of song in that
+/// time must not take it for where the volume belongs (it would end up lower
+/// with each one). What was remembered is kept for `JAMS_FADE_SETTLE`.
+static JAMS_FADE_SENT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+const JAMS_FADE_SETTLE: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// A fade's steps and the pause between them: out is short (a fifth of a
+/// second, Vulk's call: the fade in is the one that matters), in is gentler.
+const JAMS_FADE_OUT: (u32, u64) = (4, 50);
+const JAMS_FADE_IN: (u32, u64) = (12, 80);
+
+/// Moves the faded outputs' volume a share of the way (0 where each is now,
+/// 1 where it is going). Roon answers a volume change only after up to half
+/// a second, so the steps in between are sent without waiting for the answer
+/// (`wait` false): waited for, a fade would take seconds. The last one waits.
+async fn jams_volume(app: &AppHandle, at: &[(String, f64, f64, f64)], share: f64, wait: bool) {
+    for (id, from, to, step) in at {
+        let mut value = from + (to - from) * share;
+        if *step > 0.0 {
+            value = (value / step).round() * step;
+        }
+        let (app, id) = (app.clone(), id.clone());
+        let send = async move {
+            if let Ok(transport) = app.state::<crate::zones::Zones>().transport() {
+                let _ = transport.change_volume(&id, roon_api::VolumeMode::Absolute, value).await;
+            }
+        };
+        if wait {
+            send.await;
+        } else {
+            tauri::async_runtime::spawn(send);
+        }
+    }
+}
+
+/// Silences the zone for a change of song without a jolt: the volume is
+/// faded down first (while the fade is switched on; only outputs whose
+/// volume Roon can set), then the outputs are muted. What it
+/// mutes is remembered for `jams_unmute`.
+async fn jams_mute(app: &AppHandle, zone_id: &str) {
+    let Ok(transport) = app.state::<crate::zones::Zones>().transport() else { return };
+    let Some(zone) = jams_zone(app, zone_id) else { return };
+    let open: Vec<_> = zone.outputs.iter().filter(|o| o.volume.as_ref().is_some_and(|v| !v.is_muted)).collect();
+    // (a fade in that Roon has caught up with for sure: the volume is where it belongs again. Looked at
+    // with the fade switched off too, or one switched off later would go back to an old volume)
+    if JAMS_FADE_SENT.lock().unwrap().take().is_some_and(|at| at.elapsed() >= JAMS_FADE_SETTLE) {
+        JAMS_FADED.lock().unwrap().clear();
+    }
+    if WrappedSettings::load(app).toast_jams_fade {
+        let mut ramps = Vec::new();
+        for output in &open {
+            let Some(v) = output.volume.as_ref().filter(|v| matches!(v.kind.as_str(), "db" | "number")) else { continue };
+            let mut faded = JAMS_FADED.lock().unwrap();
+            // (in the middle of a fade back in, where it belongs is what was remembered, not where it is)
+            let low = match faded.iter().find(|(id, ..)| *id == output.output_id) {
+                Some((_, _, low)) => *low,
+                None => {
+                    let low = if v.kind == "db" { (v.value - 40.0).max(v.min) } else { v.min + (v.value - v.min) * 0.1 };
+                    faded.push((output.output_id.clone(), v.value, low));
+                    low
+                }
+            };
+            ramps.push((output.output_id.clone(), v.value, low, v.step));
+        }
+        if !ramps.is_empty() {
+            // (nothing playing: there is nothing to fade out, the volume just goes down, so what starts can fade in)
+            let (steps, pause) = if zone.state == "playing" { JAMS_FADE_OUT } else { (1, 0) };
+            for i in 1..=steps {
+                // (none of them waited for: the fade out is short, the mute after it ends it)
+                jams_volume(app, &ramps, f64::from(i) / f64::from(steps), false).await;
+                tokio::time::sleep(std::time::Duration::from_millis(pause)).await;
+            }
+        }
+    }
+    for output in open {
+        if transport.mute(&output.output_id, roon_api::MuteAction::Mute).await.is_ok() {
+            JAMS_MUTED.lock().unwrap().push(output.output_id.clone());
+        }
+    }
+}
+
+/// Unmutes what `jams_mute` muted and fades the volume back up to where it
+/// was, unless a later change of song is under way (it does the unmuting
+/// then, and a fade it interrupts stops where it is).
+async fn jams_unmute(app: &AppHandle, turn: u64) {
+    if JAMS_TURN.load(Ordering::SeqCst) != turn {
+        return;
+    }
+    let muted: Vec<String> = std::mem::take(&mut *JAMS_MUTED.lock().unwrap());
+    let Ok(transport) = app.state::<crate::zones::Zones>().transport() else { return };
+    for id in muted {
+        let _ = transport.mute(&id, roon_api::MuteAction::Unmute).await;
+    }
+    let faded = JAMS_FADED.lock().unwrap().clone();
+    if faded.is_empty() {
+        return;
+    }
+    let steps_of = jams_zone_steps(app, &faded);
+    let ramps: Vec<_> = faded.iter().map(|(id, home, low)| (id.clone(), *low, *home, steps_of(id))).collect();
+    let (steps, pause) = JAMS_FADE_IN;
+    for i in 1..=steps {
+        if JAMS_TURN.load(Ordering::SeqCst) != turn {
+            return;
+        }
+        jams_volume(app, &ramps, f64::from(i) / f64::from(steps), i == steps).await;
+        if i < steps {
+            tokio::time::sleep(std::time::Duration::from_millis(pause)).await;
+        }
+    }
+    if JAMS_TURN.load(Ordering::SeqCst) == turn {
+        // (kept a little longer, see JAMS_FADE_SENT)
+        *JAMS_FADE_SENT.lock().unwrap() = Some(std::time::Instant::now());
+    }
+}
+
+/// Each faded output's volume step, by its id (0 for one Roon no longer lists).
+fn jams_zone_steps(app: &AppHandle, faded: &[(String, f64, f64)]) -> impl Fn(&str) -> f64 {
+    let all = app.state::<crate::zones::Zones>().payload_now().zones;
+    let steps: Vec<(String, f64)> = faded
+        .iter()
+        .map(|(id, ..)| (id.clone(), all.iter().flat_map(|z| z.outputs.iter()).find(|o| o.output_id == *id).and_then(|o| o.volume.as_ref()).map(|v| v.step).unwrap_or(0.0)))
+        .collect();
+    move |id| steps.iter().find(|(i, _)| i == id).map(|(_, s)| *s).unwrap_or(0.0)
+}
+
+fn jams_zone(app: &AppHandle, id: &str) -> Option<crate::zones::ZoneView> {
+    app.state::<crate::zones::Zones>().payload_now().zones.into_iter().find(|z| z.zone_id == id)
+}
+
+/// Where each section's songs start in the queue loaded by
+/// `wrapped_jams_begin`: the queue item and its song's title (lowercase);
+/// None for a section with no song Roon still has.
+static JAMS_ITEMS: Mutex<Vec<Option<(u64, String)>>> = Mutex::new(Vec::new());
+
+/// How many songs a section gets in the Full experience's queue.
+const JAMS_SONGS: usize = 3;
+
+/// Starts the "Full experience": remembers the zone's queue for
+/// `wrapped_jams_end` (asked again while one is remembered, it keeps the
+/// first: the queue by then is the sections' own), then loads every
+/// section's songs as one queue, in the sections' order, and plays the
+/// first. The sections are then jumped between (`wrapped_jams_go`); nothing
+/// is added to the queue after this. Answers which sections have a song.
+#[tauri::command]
+pub async fn wrapped_jams_begin(app: AppHandle, zone_id: String, sections: Vec<Vec<YearSong>>) -> Result<Vec<bool>, String> {
+    let _gate = JAMS_GATE.lock().await;
+    let client = app.state::<Library>().client().ok_or("Not connected to the Roon Core's library yet.")?;
+    jams_zone(&app, &zone_id).ok_or("That zone is gone.")?;
+    // Each section comes with more songs than it gets (its candidates, best
+    // first): it gets the first few Roon still has that no section before it
+    // has, so that every section has a song of its own. One whose songs are
+    // all taken starts at the first of them where it already is in the queue.
+    // (All the songs are looked up in one go: the lookup reads the whole
+    // history and library copy each time.)
+    let key = |s: &YearSong| (s.artist.to_lowercase(), s.title.to_lowercase());
+    let mut all: Vec<YearSong> = Vec::new();
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    for song in sections.iter().flatten() {
+        if seen.insert(key(song)) {
+            all.push(YearSong { title: song.title.clone(), artist: song.artist.clone() });
+        }
+    }
+    let looked = year_song_lookup(&app, &client, &all).await;
+    let by_song: HashMap<(String, String), String> = all.iter().zip(looked).filter_map(|(s, h)| h.map(|h| (key(s), h))).collect();
+    let mut handles: Vec<String> = Vec::new();
+    let mut starts: Vec<Option<usize>> = Vec::new();
+    for section in &sections {
+        let found: Vec<&String> = section.iter().filter_map(|s| by_song.get(&key(s))).collect();
+        let fresh: Vec<String> = found.iter().filter(|h| !handles.contains(h)).take(JAMS_SONGS).map(|h| (*h).clone()).collect();
+        if fresh.is_empty() {
+            starts.push(found.first().and_then(|h| handles.iter().position(|have| have == *h)));
+        } else {
+            starts.push(Some(handles.len()));
+            handles.extend(fresh);
+        }
+    }
+    if handles.is_empty() {
+        return Err("Roon no longer has any of these songs.".into());
+    }
+    // (one still held for another zone goes back to it first: only one queue is remembered)
+    let other = {
+        let mut held = JAMS_QUEUE.lock().unwrap();
+        if held.as_ref().is_some_and(|saved| saved.zone_id != zone_id) { held.take() } else { None }
+    };
+    if let Some(other) = other {
+        if let Err(e) = jams_put_back(&app, &other).await {
+            eprintln!("[wrapped] jams: the other zone's queue didn't go back: {e}");
+        }
+    }
+    let remembered = JAMS_QUEUE.lock().unwrap().is_some();
+    if !remembered {
+        // (the zone as it is now, not as it was before the songs were looked up)
+        let zone = jams_zone(&app, &zone_id).ok_or("That zone is gone.")?;
+        // (a zone with nothing in its queue has nothing to put back, which is fine)
+        let songs = client.queue_songs(&zone_id, None, 0).await.unwrap_or_default();
+        let ahead: Vec<String> = songs.iter().filter(|s| !s.played && !s.skipped && !s.unavailable).map(|s| s.handle.clone()).collect();
+        let saved = JamsQueue { zone_id: zone_id.clone(), handles: ahead, second: zone.seek_position.unwrap_or(0.0), playing: zone.state == "playing", stopped: zone.state == "stopped" };
+        println!("[wrapped] jams: remembered {} songs of \"{}\" ({} at {:.0} s)", saved.handles.len(), zone.name, zone.state, saved.second);
+        *JAMS_QUEUE.lock().unwrap() = Some(saved);
+    }
+    let turn = JAMS_TURN.fetch_add(1, Ordering::SeqCst) + 1;
+    jams_mute(&app, &zone_id).await;
+    let _ = client.queue_clear(&zone_id).await;
+    if let Err(e) = client.play_tracks_how(&zone_id, &handles, roon_library::PlayHow::Now).await {
+        jams_unmute(&app, turn).await;
+        return Err(format!("Roon didn't play it: {e}"));
+    }
+    // The queue as Roon made it: one item a song, in the order given
+    let mut queued = Vec::new();
+    for _ in 0..40 {
+        queued = client.queue_songs(&zone_id, None, 0).await.unwrap_or_default();
+        if queued.len() >= handles.len() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    let items: Vec<Option<(u64, String)>> = starts.iter().map(|at| at.and_then(|i| queued.get(i)).and_then(|q| q.item_id.map(|id| (id, q.title.to_lowercase())))).collect();
+    println!("[wrapped] jams: {} songs loaded for {} sections ({} with a song), the queue shows {}", handles.len(), sections.len(), items.iter().flatten().count(), queued.len());
+    let first = queued.first().map(|q| q.title.to_lowercase());
+    let has: Vec<bool> = items.iter().map(Option::is_some).collect();
+    *JAMS_ITEMS.lock().unwrap() = items;
+    tauri::async_runtime::spawn(async move {
+        jams_land(&app, &zone_id, turn, first).await;
+    });
+    Ok(has)
+}
+
+/// Moves the zone to `second` once it plays (a seek sent while it is still
+/// loading the song is dropped), unless another page's songs came since.
+async fn jams_seek(app: &AppHandle, zone_id: &str, turn: u64, second: impl Fn(&crate::zones::ZoneView) -> Option<f64>) {
+    let Ok(transport) = app.state::<crate::zones::Zones>().transport() else { return };
+    let started = std::time::Instant::now();
+    for _ in 0..6 {
+        // (a streamed song can take well over 8 s to load: seeking before it plays is lost, and it starts from its beginning)
+        while jams_zone(app, zone_id).map(|z| z.state) != Some("playing") && started.elapsed() < std::time::Duration::from_secs(25) {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        if JAMS_TURN.load(Ordering::SeqCst) != turn {
+            return;
+        }
+        let Some(zone) = jams_zone(app, zone_id) else { return };
+        let Some(wanted) = second(&zone) else { return };
+        if wanted < 2.0 || transport.seek(zone_id, roon_api::SeekMode::Absolute, wanted.round() as i64).await.is_err() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let at = jams_zone(app, zone_id).and_then(|z| z.seek_position).unwrap_or(-1.0);
+        if (at - wanted).abs() <= 6.0 {
+            return;
+        }
+    }
+}
+
+/// Where to start a song so that it has got going: a while after the first
+/// big rise in its loudness (the end of a quiet intro; a song loud from the
+/// start has it at 0), and on from there to a loud stretch if that lands in
+/// a lull. `wave` is Roon's waveform of the whole song (loudness 0 to 255,
+/// start to end), `length` its seconds. None when the song is too short or
+/// too even to tell, or has no loud stretch with enough of it left.
+fn jams_start(wave: &[u8], length: f64) -> Option<f64> {
+    /// Seconds after the rise, and the least left of the song from there.
+    const AFTER: f64 = 25.0;
+    const LEFT: f64 = 40.0;
+    if wave.len() < 100 || length < 90.0 {
+        return None;
+    }
+    let per_second = wave.len() as f64 / length;
+    let span = |seconds: f64| ((seconds * per_second).round() as usize).max(1);
+    // (evened out over three seconds, so one drum hit is not a rise)
+    let window = span(3.0);
+    let smooth: Vec<f64> = (0..wave.len())
+        .map(|i| {
+            let to = (i + window).min(wave.len());
+            wave[i..to].iter().map(|v| *v as f64).sum::<f64>() / (to - i) as f64
+        })
+        .collect();
+    let mut sorted = smooth.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let loud = sorted[sorted.len() * 9 / 10];
+    if loud < 8.0 {
+        return None;
+    }
+    // (loud: at 65% of the song's loud level, and staying over half of it for five seconds)
+    let holds = |i: usize| smooth[i] >= loud * 0.65 && smooth[i..(i + span(5.0)).min(smooth.len())].iter().all(|v| *v >= loud * 0.5);
+    let last = wave.len().saturating_sub(span(LEFT));
+    let rise = (0..last).find(|i| holds(*i))?;
+    let from = rise + span(AFTER);
+    let start = (from..last).find(|i| holds(*i))?;
+    Some(start as f64 / per_second)
+}
+
+/// Once the zone plays `title` from its beginning, moves it to where the
+/// song has got going (`jams_start`, from Roon's waveform of it; without
+/// one, about a third in) and unmutes.
+async fn jams_land(app: &AppHandle, zone_id: &str, turn: u64, title: Option<String>) {
+    // (the zone still says the song before for a moment; the same song again shows by its second)
+    let waiting = std::time::Instant::now();
+    while waiting.elapsed() < std::time::Duration::from_secs(6) {
+        let there = jams_zone(app, zone_id).is_some_and(|z| z.state == "playing" && z.seek_position.unwrap_or(0.0) < 8.0 && z.now_playing.as_ref().map(|n| n.title.to_lowercase()) == title);
+        if there || JAMS_TURN.load(Ordering::SeqCst) != turn {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    // The song's waveform comes with it or a moment after (a streamed song may have none)
+    let mut start = None;
+    let length = jams_zone(app, zone_id).and_then(|z| z.now_playing).and_then(|n| n.length);
+    if let (Some(client), Some(length)) = (app.state::<Library>().client(), length) {
+        let waiting = std::time::Instant::now();
+        while waiting.elapsed() < std::time::Duration::from_millis(600) && JAMS_TURN.load(Ordering::SeqCst) == turn {
+            if let Some(wave) = client.track_for_zone(zone_id).and_then(|t| t.waveform) {
+                start = jams_start(&wave, length);
+                println!("[wrapped] jams: \"{}\" ({length:.0} s): {}", title.as_deref().unwrap_or(""), match start {
+                    Some(at) => format!("starts at {at:.0} s, by its waveform ({} values, {} ms)", wave.len(), waiting.elapsed().as_millis()),
+                    None => "its waveform gives no start, a third in".to_string(),
+                });
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+    jams_seek(app, zone_id, turn, move |z| start.or_else(|| z.now_playing.as_ref().and_then(|n| n.length).map(|len| len * 0.3))).await;
+    jams_unmute(app, turn).await;
+}
+
+/// Jumps to a section's first song in the queue `wrapped_jams_begin`
+/// loaded (a section without one leaves what is playing).
+#[tauri::command]
+pub async fn wrapped_jams_go(app: AppHandle, index: usize) -> Result<(), String> {
+    let Some(zone_id) = JAMS_QUEUE.lock().unwrap().as_ref().map(|saved| saved.zone_id.clone()) else { return Ok(()) };
+    let Some((item, title)) = JAMS_ITEMS.lock().unwrap().get(index).cloned().flatten() else { return Ok(()) };
+    let client = app.state::<Library>().client().ok_or("Not connected to the Roon Core's library yet.")?;
+    let turn = JAMS_TURN.fetch_add(1, Ordering::SeqCst) + 1;
+    jams_mute(&app, &zone_id).await;
+    if let Err(e) = client.queue_play_from(&zone_id, item).await {
+        jams_unmute(&app, turn).await;
+        return Err(format!("Roon didn't jump to it: {e}"));
+    }
+    tauri::async_runtime::spawn(async move {
+        jams_land(&app, &zone_id, turn, Some(title)).await;
+    });
+    Ok(())
+}
+
+/// Puts the remembered queue back on its zone, at the second it was at,
+/// paused if it was. Answers whether there was one to put back.
+#[tauri::command]
+pub async fn wrapped_jams_end(app: AppHandle) -> Result<bool, String> {
+    let _gate = JAMS_GATE.lock().await;
+    let Some(saved) = JAMS_QUEUE.lock().unwrap().take() else { return Ok(false) };
+    // (the living queue stands by while the queue goes back, and a few seconds more)
+    let zone_id = saved.zone_id.clone();
+    *JAMS_SETTLING.lock().unwrap() = Some((zone_id.clone(), std::time::Instant::now() + std::time::Duration::from_secs(60)));
+    let done = jams_put_back(&app, &saved).await;
+    *JAMS_SETTLING.lock().unwrap() = Some((zone_id, std::time::Instant::now() + std::time::Duration::from_secs(4)));
+    if done.is_err() {
+        // (it didn't go back, the link to the Core down perhaps: still remembered, so ending again can)
+        JAMS_QUEUE.lock().unwrap().get_or_insert(saved);
+    }
+    done
+}
+
+async fn jams_put_back(app: &AppHandle, saved: &JamsQueue) -> Result<bool, String> {
+    let app = app.clone();
+    // (both looked for before anything is touched: a song change still under way then finishes, and unmutes)
+    let client = app.state::<Library>().client().ok_or("Not connected to the Roon Core's library yet.")?;
+    let transport = app.state::<crate::zones::Zones>().transport().map_err(|e| format!("{e:?}"))?;
+    JAMS_ITEMS.lock().unwrap().clear();
+    let turn = JAMS_TURN.fetch_add(1, Ordering::SeqCst) + 1;
+    // (muted while the queue goes back, so a zone that was paused stays silent)
+    jams_mute(&app, &saved.zone_id).await;
+    let _ = client.queue_clear(&saved.zone_id).await;
+    if saved.handles.is_empty() {
+        jams_unmute(&app, turn).await;
+        println!("[wrapped] jams: the queue was empty before, emptied again");
+        return Ok(true);
+    }
+    if let Err(e) = client.play_tracks_how(&saved.zone_id, &saved.handles, roon_library::PlayHow::Now).await {
+        jams_unmute(&app, turn).await;
+        return Err(format!("Roon didn't take the queue back: {e}"));
+    }
+    if saved.stopped {
+        // (Roon keeps the queue of a stopped zone; it has to be playing for a moment before Stop is taken)
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        let _ = transport.control(&saved.zone_id, roon_api::ControlAction::Stop).await;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        jams_unmute(&app, turn).await;
+        println!("[wrapped] jams: {} songs put back, stopped", saved.handles.len());
+        return Ok(true);
+    }
+    let second = saved.second;
+    jams_seek(&app, &saved.zone_id, turn, move |_| Some(second)).await;
+    if !saved.playing {
+        let _ = transport.control(&saved.zone_id, roon_api::ControlAction::Pause).await;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    jams_unmute(&app, turn).await;
+    println!("[wrapped] jams: {} songs put back, at {:.0} s, {}", saved.handles.len(), saved.second, if saved.playing { "playing" } else { "paused" });
+    Ok(true)
+}
+
 // ----- The library's artists (a copy, like the history) -----
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1488,6 +2352,9 @@ struct LibraryStore {
     /// read before 1.6 only has the hearts of the profile it was read
     /// for).
     hearts_known: bool,
+    /// The tracks say which songs are lost (still listed, no longer playable: `unavailable`). A copy
+    /// read before 1.9.0 doesn't know the ones a streaming service dropped.
+    lost_known: bool,
     artists: Vec<LibraryArtist>,
     albums: Vec<LibraryAlbum>,
     tracks: Vec<LibraryTrack>,
@@ -1511,6 +2378,9 @@ pub struct LibraryStatus {
     /// the profile in use (its hearts are another profile's): the pages
     /// show a scan in progress instead of it.
     pub stale: bool,
+    /// The copy knows which songs are lost (see `LibraryStore::lost_known`); the Lost Songs page asks
+    /// for the library to be read again when it doesn't.
+    pub lost_known: bool,
 }
 
 /// See `LibraryStatus::stale`; the pages hear a change as
@@ -1567,8 +2437,8 @@ impl LibraryCopy {
     }
 
     fn status(&self, app: &AppHandle) -> LibraryStatus {
-        let (artists, albums, tracks, synced_at) = self.with_store(app, |s| (s.artists.len(), s.albums.len(), s.tracks.len(), s.synced_at));
-        LibraryStatus { artists, albums, tracks, synced_at, syncing: self.syncing.load(Ordering::SeqCst), stale: STALE.load(Ordering::SeqCst) }
+        let (artists, albums, tracks, synced_at, lost_known) = self.with_store(app, |s| (s.artists.len(), s.albums.len(), s.tracks.len(), s.synced_at, s.lost_known || s.tracks.iter().any(|t| t.unavailable)));
+        LibraryStatus { artists, albums, tracks, synced_at, syncing: self.syncing.load(Ordering::SeqCst), stale: STALE.load(Ordering::SeqCst), lost_known }
     }
 }
 
@@ -1851,6 +2721,7 @@ pub fn wrapped_library_sync(app: AppHandle) -> Result<LibraryStatus, String> {
                     if let Some(tracks) = tracks {
                         s.tracks = tracks;
                         s.hearts_known = true;
+                        s.lost_known = true;
                     }
                     s.synced_at = Some(now_ms());
                 });
@@ -1929,7 +2800,7 @@ impl Wrapped {
     }
 
     /// Every artist in the copy, most played first (listens of at least
-    /// half a track).
+    /// 60% of a track).
     pub fn artists(&self, app: &AppHandle) -> Vec<HistoryArtist> {
         self.ensure_loaded(app);
         let store = self.store.lock().unwrap();
@@ -1961,12 +2832,59 @@ impl Wrapped {
     }
 }
 
-/// Whether a play counts as a listen: at least half the track.
+/// How much of a song has to be heard for the play to count as a listen.
+pub const LISTEN_SHARE: f64 = 0.6;
+/// Plays of one song this close together, with nothing else between them,
+/// are one listen in pieces (paused, picked up again later).
+const JOIN_MS: i64 = 12 * 3_600_000;
+
+/// Whether a play counts as a listen: at least `LISTEN_SHARE` of the song
+/// was heard (or Roon didn't say how much).
 pub fn counts(p: &Play) -> bool {
     match (p.seconds_played, p.length_seconds) {
-        (Some(heard), Some(len)) if len > 0 => heard as f64 / len as f64 >= 0.5,
+        (Some(heard), Some(len)) if len > 0 => heard as f64 / len as f64 >= LISTEN_SHARE,
         _ => true,
     }
+}
+
+/// Which of `plays` (in the order they were logged, either way round) count
+/// as a listen, for the most-played lists and Toast & Jams. As `counts`,
+/// but a song played in pieces is put together first: Roon logs a play each
+/// time a song is paused for a while and picked up again, so a song heard
+/// once can be three short plays, and one play of 80% twice over. The
+/// pieces' time is added up and counts as that many listens (each at least
+/// `LISTEN_SHARE` of the song), never more than there are pieces; the
+/// longest pieces carry them.
+pub fn counted(plays: &[Play]) -> Vec<bool> {
+    let mut out = vec![false; plays.len()];
+    let same = |a: &Play, b: &Play| a.title == b.title && a.artist == b.artist && (a.played_at - b.played_at).abs() <= JOIN_MS;
+    let mut i = 0;
+    while i < plays.len() {
+        let mut j = i;
+        while j + 1 < plays.len() && same(&plays[j], &plays[j + 1]) {
+            j += 1;
+        }
+        let run = &plays[i..=j];
+        let len = run.iter().filter_map(|p| p.length_seconds).filter(|l| *l > 0).max();
+        match len {
+            Some(len) if j > i && run.iter().all(|p| p.seconds_played.is_some()) => {
+                let heard: i64 = run.iter().map(|p| p.seconds_played.unwrap_or(0) as i64).sum();
+                let listens = ((heard as f64 / len as f64 + (1.0 - LISTEN_SHARE)).floor() as usize).min(run.len());
+                let mut order: Vec<usize> = (i..=j).collect();
+                order.sort_by_key(|&k| std::cmp::Reverse(plays[k].seconds_played.unwrap_or(0)));
+                for &k in order.iter().take(listens) {
+                    out[k] = true;
+                }
+            }
+            _ => {
+                for k in i..=j {
+                    out[k] = counts(&plays[k]);
+                }
+            }
+        }
+        i = j + 1;
+    }
+    out
 }
 
 #[cfg(test)]
